@@ -6,6 +6,35 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+## 🧭 v3 开发状态（第一阶段）
+
+Mavis v3 已把 MCP 能力面收敛为 **14 个 `marvis_*` 工具**，由
+`marvis/capabilities/tools/` 下的 JSON 能力清单统一驱动——清单是工具名、动作、
+参数与风险等级的唯一事实来源，MCP 服务器与 CLI 均从清单生成视图。
+
+| 工具 | 覆盖能力 | 只读 / 破坏性 |
+|------|----------|----------------|
+| `marvis_help` | 列出工具组、动作、必填参数与风险等级 | 只读 |
+| `marvis_search` | 按名称 / 内容 / 大小 / 时间 / 正则搜索文件 | 只读 |
+| `marvis_read` | 读取文本、PDF、Word、Excel 等文档 | 只读 |
+| `marvis_analyze` | 合同审查、文案润色、数据分析、图表生成 | 只读（生成图表会写文件） |
+| `marvis_convert` | JSON / Markdown / 文本 / CSV 之间转换 | 只读；`convert_to_file` 写文件 |
+| `marvis_project` | 扫描项目结构、解析依赖、生成 README | 只读 |
+| `marvis_knowledge` | 构建图片图库 / 文档库索引并检索 | 只读 |
+| `marvis_ocr` | 识别图片文字、按文字检索图片 | 只读 |
+| `marvis_files` | 目录分析、重复 / 空目录、批量重命名、压缩、合并 PDF、编码转换 | 分析只读；写操作默认 `dry_run` 且需确认令牌 |
+| `marvis_system` | 系统信息、网络、进程、服务、磁盘、端口、启动项、环境变量、清理扫描、网络修复 | 查询与清理扫描只读；`repair` 破坏性，需确认与 `MARVIS_ALLOW_EXEC` |
+| `marvis_security` | 完整巡检、敏感文件、监听端口、用户账户、防火墙状态 | 只读 |
+| `marvis_web` | 网页搜索、读取、页面变化监控（仅公网 http/https） | 只读 |
+| `marvis_task` | 列出 / 执行 / 删除 Marvis 管理的 Windows 定时任务 | `list` 只读；`run` 需执行门控；`delete` 破坏性 |
+| `marvis_workflow` | 列出内置 / 自定义工作流，预览或执行 | `list` 只读；`run` 需执行门控 |
+
+> 写操作默认预览（`dry_run=true`），执行需一次性确认令牌；
+> `system repair`、`task run/delete`、`workflow run` 另需 `MARVIS_ALLOW_EXEC=1`。
+
+第一阶段验收命令、真实输出与 stdio 冒烟记录见
+[`docs/superpowers/notes/2026-11-27-phase1-verification.md`](docs/superpowers/notes/2026-11-27-phase1-verification.md)。
+
 ## ✨ 能力总览（25+ Tools）
 
 ### 📄 源自 Marvis 的能力

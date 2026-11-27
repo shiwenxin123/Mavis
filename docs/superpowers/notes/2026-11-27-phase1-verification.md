@@ -1,0 +1,98 @@
+# Mavis v3 第一阶段验收记录
+
+- **日期**：2026-11-27
+- **分支**：`worktree-v3-capability-platform`
+- **HEAD**：`f8f8b1850eae7bd1e7b04865156b9b1e5eed2681`
+- **版本**：`marvis.__version__ == "3.0.0"`
+- **环境**：Windows 11 / Python 3.12 / `mcp` 1.30.0
+
+## 1. 验收命令
+
+```powershell
+python -m pytest -q
+python -m ruff check marvis tests
+python -c "import marvis; print(marvis.__version__)"
+python -m marvis.cli --help
+python -c "from marvis.mcp.tools import ALL_TOOLS; print(len(ALL_TOOLS))"
+```
+
+| 命令 | 实际结果 | 结论 |
+|------|----------|------|
+| `python -m pytest -q` | `480 passed, 3 skipped`（exit 0） | 通过 |
+| `python -m ruff check marvis tests` | `All checks passed!`（exit 0） | 通过 |
+| `python -c "import marvis; print(marvis.__version__)"` | `3.0.0` | 通过 |
+| `python -m marvis.cli --help` | help 正常输出，含 13 个子命令（`search … mcp-server`），exit 0 | 通过 |
+| `python -c "from marvis.mcp.tools import ALL_TOOLS; print(len(ALL_TOOLS))"` | `14` | 通过 |
+
+CLI help 关键片段（UTF-8 输出）：
+
+```
+usage: marvis [-h]
+              {search,analyze,organize,system,project,security,workflow,convert,batch,ocr,web,knowledge,mcp-server}
+              ...
+Marvis 智能助手 — 文件搜索、文档分析、系统管理、安全巡检
+...
+    mcp-server          启动 MCP 服务器
+```
+
+## 2. 真实 stdio 冒烟
+
+临时脚本（运行后已删除，未提交）通过 `mcp.client.stdio.stdio_client` 启动
+`[sys.executable, "-m", "marvis.mcp.server"]`，整体由 `asyncio.wait_for(..., 30)` 限时，
+依次执行 `initialize` → `list_tools` → `call_tool("marvis_help", {"action": "help"})`，
+并断言工具数为 14、help 返回 14 个组。
+
+实际输出：
+
+```
+initialize: serverInfo= marvis 3.0.0 protocolVersion= 2025-11-25
+list_tools: count= 14
+tool names= marvis_web, marvis_task, marvis_workflow, marvis_search, marvis_read, marvis_help, marvis_analyze, marvis_convert, marvis_project, marvis_knowledge, marvis_ocr, marvis_files, marvis_system, marvis_security
+call marvis_help: isError= False
+payload.ok= True keys= ['data', 'error', 'meta', 'ok']
+help groups: count= 14
+group mcp_names= marvis_web, marvis_task, marvis_workflow, marvis_search, marvis_read, marvis_help, marvis_analyze, marvis_convert, marvis_project, marvis_knowledge, marvis_ocr, marvis_files, marvis_system, marvis_security
+SMOKE OK
+```
+
+冒烟进程实际加载的是本 worktree 的 `marvis`（editable 安装解析到
+`.../worktrees/v3-capability-platform/marvis/__init__.py`），协议层链路完整。
+
+## 3. 安全测试套件
+
+| 命令 | 实际结果 | 说明 |
+|------|----------|------|
+| `python -m pytest tests/security -q` | `35 passed, 1 skipped` | 默认安全回归全绿 |
+
+唯一的 opt-in 测试为 `MARVIS_LIVE_PS=1`：默认跳过，仅在显式开启时调用真实 PowerShell
+解码路径。因此默认运行结果恒为 35 passed / 1 skipped。
+
+## 4. 未完成项（属于第二/三阶段）
+
+以下均为计划内延后项，本阶段**未实现**，不影响第一阶段验收：
+
+**第二阶段（适配器与安装）**
+- dist 生成器与模板（`marvis/dist/templates/**`）
+- `install` / `uninstall` / `doctor` 命令
+- Codex / DeepSeek / Claude 插件适配器产物
+- MCP Registry / 插件发布流程
+
+**第三阶段（打包、CI 与迁移收尾）**
+- 删除遗留 `scripts/` 目录
+- 打包数据文件：在 `[tool.setuptools.package-data]` 中纳入
+  `marvis/capabilities/tools/*.json` 与 `marvis/dist/templates/**`
+- 修正 `[dev]` extra 缺少 `mcp` 依赖
+- GitHub Actions CI（测试 + lint）
+- README 全面重写
+- 迁移遗留 CLI 行为、清理兼容门面
+
+**已知实现债务（本阶段不修，需在后续计划中登记）**
+- `system_clean` / `startup_list` / `power_plan` 仍使用 `shell=True`
+- `ActionSpec.summary` 目前未在工具描述中渲染
+- `check_user_accounts` 在无结果时静默返回空，缺少显式状态说明
+
+## 5. 结论
+
+第一阶段验收通过：测试全绿、lint 干净、版本与工具数符合预期、CLI 可用、
+真实 stdio MCP 握手与 `marvis_help` 调用成功、14 个工具与 14 个能力组一致。
+未完成项均属第二/三阶段范围。

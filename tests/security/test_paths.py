@@ -53,7 +53,8 @@ def _forbid_reads(monkeypatch) -> list[str]:
 
     def fake_read(path):
         calls.append(str(path))
-        return "LEAKED"
+        # 若越界读取真的发生，哨兵会进入结果内容，后续断言才能失败。
+        return f"LEAKED:{EVIL_MARKER}"
 
     monkeypatch.setattr(doc_analyzer, "read_file", fake_read)
     return calls
@@ -176,6 +177,23 @@ def test_search_rejects_unc_and_device_roots(monkeypatch, tmp_path, root):
 
     result = get_registry().call(
         "marvis_search", {"action": "search", "root": root}, _policy(workspace)
+    )
+    assert result.ok is False
+    assert result.error.code == POLICY_DENIED
+    assert scans == []
+
+
+def test_search_rejects_link_escaping_allowed_root(monkeypatch, tmp_path):
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    link = workspace / "escape"
+    _make_directory_link(link, outside)
+    scans = _forbid_scans(monkeypatch)
+
+    result = get_registry().call(
+        "marvis_search", {"action": "search", "root": str(link)}, _policy(workspace)
     )
     assert result.ok is False
     assert result.error.code == POLICY_DENIED

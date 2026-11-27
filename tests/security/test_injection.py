@@ -1,13 +1,16 @@
 """注入与执行门控安全回归：端口、定时任务、网页读取与工作流执行。
 
-确定性用例都断言攻击载荷只出现在环境变量/JSON 记录里、绝不进入 PowerShell 脚本；
-唯一的真实 PowerShell 用例在 win32 上运行一次，验证载荷不会落盘。
+确定性用例都断言攻击载荷只出现在环境变量/JSON 记录里、绝不进入 PowerShell 脚本，
+且默认运行不发起任何网络请求、不启动任何子进程。唯一会启动真实 PowerShell 的用例是
+显式选择加入的（``MARVIS_LIVE_PS=1``）。
 """
 
 import email.message
 import json
+import os
 import shutil
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -71,8 +74,10 @@ def test_ports_host_payload_only_reaches_environment(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(
-    sys.platform != "win32" or shutil.which("powershell") is None,
-    reason="requires Windows and the powershell executable",
+    sys.platform != "win32"
+    or shutil.which("powershell") is None
+    or os.environ.get("MARVIS_LIVE_PS") != "1",
+    reason="opt-in: set MARVIS_LIVE_PS=1; spawns real PowerShell and resolves a hostname",
 )
 def test_ports_host_payload_is_inert_under_real_powershell(tmp_path):
     marker = tmp_path / "pwned"
@@ -111,15 +116,31 @@ def test_create_task_hostile_input_never_enters_script(monkeypatch, tmp_path, ho
     task_scheduler.create_task(name, "script", command=command, schedule="daily:09:00")
 
     assert payload not in captured["script"]
-    assert any(payload in value for value in captured["env"].values())
     assert not marker.exists()
+
+    env = captured["env"]
+    # 注册名永远是清洗后的安全标识，绝不携带原始输入。
+    assert payload not in env["MARVIS_TASK_NAME"]
+    if hostile_field == "name":
+        # 原始任务名只作为描述文本传递；注册名与要执行的命令都必须保持干净。
+        assert payload in env["MARVIS_TASK_DESC"]
+        assert payload not in env["MARVIS_TASK_EXEC"]
+    else:
+        # 命令本身就是要执行的载荷，只允许经 MARVIS_TASK_EXEC 传入。
+        assert env["MARVIS_TASK_EXEC"] == payload
+        assert payload not in env["MARVIS_TASK_DESC"]
 
     records = list(tasks_dir.glob("*.json"))
     assert len(records) == 1
     assert records[0].parent == tasks_dir
     record = json.loads(records[0].read_text(encoding="utf-8"))
-    stored = record["name"] if hostile_field == "name" else record["command"]
-    assert stored == payload
+    # 本地记录按设计保留原始值，但另一个身份/命令字段不得被污染。
+    if hostile_field == "name":
+        assert record["name"] == payload
+        assert payload not in str(record["command"])
+    else:
+        assert record["command"] == payload
+        assert payload not in str(record["name"])
 
 
 # --- 网页读取：URL 注入与 SSRF ------------------------------------------
@@ -170,6 +191,8 @@ def test_web_read_rejects_brief_injection_url_before_network(monkeypatch, tmp_pa
     assert result.error.code == POLICY_DENIED
     assert calls == []
     assert not (tmp_path / "pwned").exists()
+    # 简报中的载荷字符串本身保留为攻击数据；只做存在性检查，不会创建文件。
+    assert not Path("/tmp/pwned").exists()
 
 
 def test_web_read_injection_payload_cannot_create_marker(monkeypatch, tmp_path):

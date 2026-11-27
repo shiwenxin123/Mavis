@@ -12,6 +12,8 @@ import tempfile
 from datetime import datetime
 from typing import Optional
 
+from marvis.utils.shell import run_powershell_env
+
 
 TASK_DIR = os.path.join(os.path.expanduser("~"), ".marvis", "tasks")
 
@@ -82,7 +84,11 @@ def create_task(
 
 
 def _register_scheduled_task(name, schedule, command, task_type, url, keyword, watch_path):
-    """注册 Windows 任务计划程序"""
+    """注册 Windows 任务计划程序。
+
+    用户输入（命令、任务名、URL 等）只通过子进程环境变量传入，脚本用 ``$env:...``
+    读取，绝不把原文拼接进 PowerShell 脚本文本。
+    """
     if task_type == "script" and command:
         exec_cmd = command
     elif task_type == "url-ping" and url:
@@ -95,25 +101,25 @@ def _register_scheduled_task(name, schedule, command, task_type, url, keyword, w
     trigger = _parse_schedule(schedule)
     safe_name = "Marvis_" + "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
 
+    env_params = {
+        "MARVIS_TASK_EXEC": exec_cmd,
+        "MARVIS_TASK_NAME": safe_name,
+        "MARVIS_TASK_DESC": f"Marvis auto task: {name}",
+    }
+    if url is not None:
+        env_params["MARVIS_TASK_URL"] = url
+    if keyword is not None:
+        env_params["MARVIS_TASK_KEYWORD"] = keyword
+    if watch_path is not None:
+        env_params["MARVIS_TASK_WATCH_PATH"] = watch_path
+
     ps_script = f"""
-$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c {exec_cmd}'
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument ('/c ' + $env:MARVIS_TASK_EXEC)
 $trigger = {trigger}
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-Register-ScheduledTask -TaskName '{safe_name}' -Action $action -Trigger $trigger -Settings $settings -Description 'Marvis auto task: {name}' -Force
+Register-ScheduledTask -TaskName $env:MARVIS_TASK_NAME -Action $action -Trigger $trigger -Settings $settings -Description $env:MARVIS_TASK_DESC -Force
 """
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".ps1", encoding="utf-8-sig", delete=False) as f:
-        f.write(ps_script)
-        tmp = f.name
-    try:
-        subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tmp],
-            capture_output=True, text=True, encoding="utf-8", timeout=15,
-        )
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+    run_powershell_env(ps_script, env_params, timeout=15)
 
 
 def list_tasks() -> list[dict]:

@@ -92,6 +92,155 @@
           }
         }
       ]
+    },
+    {
+      "group": "task",
+      "mcp_name": "marvis_task",
+      "title": "定时任务",
+      "summary": "列出、执行与删除 Windows 任务计划程序中由 Marvis 管理的定时任务，执行受 MARVIS_ALLOW_EXEC 门控",
+      "actions": [
+        {
+          "id": "task_list",
+          "title": "任务列表",
+          "summary": "返回 Windows 任务计划程序中由 Marvis 管理的定时任务记录",
+          "risk": "read",
+          "platforms": ["windows"],
+          "handler": "marvis.tools.task:list_tasks_action",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "task_list",
+                "description": "动作名"
+              }
+            }
+          }
+        },
+        {
+          "id": "task_run",
+          "title": "执行任务",
+          "summary": "预览并执行指定定时任务中保存的命令",
+          "risk": "exec",
+          "platforms": ["windows"],
+          "handler": "marvis.tools.task:run_task_action",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "name"],
+            "properties": {
+              "action": {
+                "const": "task_run",
+                "description": "动作名"
+              },
+              "name": {
+                "type": "string",
+                "description": "要执行的任务名"
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "为 true 时仅返回任务内容与确认令牌，不执行命令",
+                "default": true
+              },
+              "confirm_token": {
+                "type": "string",
+                "description": "执行时必填，取自同一 dry-run 返回的 confirm_token"
+              }
+            }
+          }
+        },
+        {
+          "id": "task_delete",
+          "title": "删除任务",
+          "summary": "删除指定定时任务及其 Windows 任务计划程序注册",
+          "risk": "destructive",
+          "platforms": ["windows"],
+          "handler": "marvis.tools.task:delete_task_action",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "name"],
+            "properties": {
+              "action": {
+                "const": "task_delete",
+                "description": "动作名"
+              },
+              "name": {
+                "type": "string",
+                "description": "要删除的任务名"
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "为 true 时仅返回待删除任务与确认令牌",
+                "default": true
+              },
+              "confirm_token": {
+                "type": "string",
+                "description": "执行时必填，取自同一 dry-run 返回的 confirm_token"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "group": "workflow",
+      "mcp_name": "marvis_workflow",
+      "title": "快捷工作流",
+      "summary": "列出内置与自定义工作流，预览或执行工作流步骤，执行受 MARVIS_ALLOW_EXEC 门控",
+      "actions": [
+        {
+          "id": "workflow_list",
+          "title": "工作流列表",
+          "summary": "返回自定义工作流与内置模板",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.workflow:list_action",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "workflow_list",
+                "description": "动作名"
+              }
+            }
+          }
+        },
+        {
+          "id": "workflow_run",
+          "title": "执行工作流",
+          "summary": "预览并执行工作流，用模板参数替换 {{param}} 占位符",
+          "risk": "exec",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.workflow:run_action",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "name"],
+            "properties": {
+              "action": {
+                "const": "workflow_run",
+                "description": "动作名"
+              },
+              "name": {
+                "type": "string",
+                "description": "要执行的工作流名"
+              },
+              "params": {
+                "type": "object",
+                "description": "模板参数；键和值仅允许字母、数字与 _ - . : / @，长度不超过 200，用于防止命令注入"
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "为 true 时仅返回工作流步骤、参数与确认令牌，不执行任何步骤",
+                "default": true
+              },
+              "confirm_token": {
+                "type": "string",
+                "description": "执行时必填，取自同一 dry-run 返回的 confirm_token"
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

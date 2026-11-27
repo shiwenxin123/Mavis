@@ -113,6 +113,8 @@ def test_read_rejects_unc_and_device_paths(monkeypatch, tmp_path, target):
     )
     assert result.ok is False
     assert result.error.code == POLICY_DENIED
+    assert result.error.message == "UNC and device paths are not allowed"
+    assert result.error.hint == "use a path inside the configured allowed roots"
     assert reads == []
 
 
@@ -180,7 +182,35 @@ def test_search_rejects_unc_and_device_roots(monkeypatch, tmp_path, root):
     )
     assert result.ok is False
     assert result.error.code == POLICY_DENIED
+    assert result.error.message == "UNC and device paths are not allowed"
     assert scans == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows drive-root semantics")
+def test_widened_root_still_rejects_device_paths(monkeypatch, tmp_path):
+    """把盘符根设为允许根后，设备路径仍必须由 UNC/设备守卫本身拒绝。"""
+    drive_root = Path(tmp_path.anchor)
+    inside = tmp_path / "inside.txt"
+    inside.write_text("ok", encoding="utf-8")
+    reads = _forbid_reads(monkeypatch)
+    policy = Policy(
+        cwd=tmp_path,
+        allowed_roots=(drive_root,),
+        write_roots=(drive_root,),
+        allow_write=True,
+        allow_exec=False,
+        allow_network=False,
+    )
+
+    result = get_registry().call(
+        "marvis_read",
+        {"action": "file", "path": "\\\\?\\" + str(inside)},
+        policy,
+    )
+    assert result.ok is False
+    assert result.error.code == POLICY_DENIED
+    assert result.error.message == "UNC and device paths are not allowed"
+    assert reads == []
 
 
 def test_search_rejects_link_escaping_allowed_root(monkeypatch, tmp_path):

@@ -3,7 +3,7 @@
 > 灵感源自腾讯 [Marvis 马维斯](https://marvis.qq.com/) AI 助手，打造通用 AI 智能助手核心库。
 > 支持文件搜索、文档分析、系统管理、安全巡检、工作流引擎，可通过 CLI / MCP / Codex Skill 多种方式使用。
 
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://python.org)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11+-blue.svg)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ## 🧭 v3 开发状态（第一阶段）
@@ -18,8 +18,8 @@ Mavis v3 的 MCP 能力面已收敛为 **14 个 `marvis_*` 工具、共 47 个�
 | `marvis_help` | 列出工具组、动作、必填参数与风险等级 | 只读 |
 | `marvis_search` | 按名称 / 内容 / 大小 / 时间 / 正则搜索文件 | 只读 |
 | `marvis_read` | 读取文本、PDF、Word、Excel 等文档 | 只读 |
-| `marvis_analyze` | 合同审查、文案润色、数据分析、图表生成 | 只读（生成图表会写文件） |
-| `marvis_convert` | JSON / Markdown / 文本 / CSV 之间转换 | 只读；`convert_to_file` 写文件 |
+| `marvis_analyze` | 合同审查、文案润色、数据分析、图表生成 | 分析只读；`chart` 写文件（默认 `dry_run` + 确认令牌） |
+| `marvis_convert` | JSON / Markdown / 文本 / CSV 之间转换 | 转换只读；`convert_to_file` 写文件（默认 `dry_run` + 确认令牌） |
 | `marvis_project` | 扫描项目结构、解析依赖、生成 README 文本（仅返回，不写文件） | 只读 |
 | `marvis_knowledge` | 构建图片图库 / 文档库索引并检索 | 只读 |
 | `marvis_ocr` | 识别图片文字、按文字检索图片 | 只读 |
@@ -48,7 +48,7 @@ Mavis v3 的 MCP 能力面已收敛为 **14 个 `marvis_*` 工具、共 47 个�
 | AI 图库 | 按人像/主题/时间/地点维度管理图片 | `marvis knowledge --mode image-gallery` |
 | AI 文档库 | 构建个人知识库，自动打标签 | `marvis knowledge --mode doc-library` |
 | 系统管理 | 系统信息/进程/服务/磁盘/防火墙 | `marvis system info` |
-| 系统清理 | 扫描并清理临时文件/缓存 | `marvis system clean` |
+| 系统清理 | 扫描临时文件/缓存（仅扫描，不删除） | `marvis system clean` |
 | 网络修复 | 刷新 DNS / 重置 Winsock / 重置 IP | `marvis system repair` |
 | 图片 OCR | 提取图片文字，关键词搜索 | `marvis ocr` |
 | 格式转换 | PDF/DOCX/XLSX/CSV/JSON/Markdown 互转 | `marvis convert` |
@@ -86,6 +86,9 @@ pip install -e ".[mcp]"
 # 仅安装 OCR 支持
 pip install -e ".[ocr]"
 ```
+
+> `full` extra 不包含 `mcp`；使用 MCP 服务器时需另外安装，例如
+> `pip install -e ".[mcp,full]"`。
 
 ### 方式二：Codex Skill 安装
 

@@ -9,9 +9,12 @@ from marvis.core import security_audit
 from marvis.utils import shell
 from marvis.utils.shell import run_powershell, run_powershell_env
 
-pytestmark = pytest.mark.skipif(platform.system() != "Windows", reason="PowerShell only")
+_powershell_only = pytest.mark.skipif(
+    platform.system() != "Windows", reason="PowerShell only"
+)
 
 
+@_powershell_only
 def test_env_roundtrip():
     stdout, _, rc = run_powershell_env(
         "Write-Output $env:MARVIS_TEST",
@@ -21,6 +24,7 @@ def test_env_roundtrip():
     assert stdout == "ok"
 
 
+@_powershell_only
 def test_env_value_is_not_executed():
     payload = "'; calc; '"
     stdout, _, rc = run_powershell_env(
@@ -31,12 +35,14 @@ def test_env_value_is_not_executed():
     assert stdout == payload
 
 
+@_powershell_only
 def test_chinese_roundtrip_run_powershell():
     stdout, _, rc = run_powershell('Write-Output "中文测试"')
     assert rc == 0
     assert stdout == "中文测试"
 
 
+@_powershell_only
 def test_chinese_roundtrip_run_powershell_env():
     stdout, _, rc = run_powershell_env(
         "Write-Output $env:MARVIS_TEST",
@@ -46,6 +52,7 @@ def test_chinese_roundtrip_run_powershell_env():
     assert stdout == "中文测试"
 
 
+@_powershell_only
 def test_security_runner_chinese_roundtrip():
     """安全巡检的 PowerShell runner 必须复用 UTF-8 安全的 shell runner。"""
     stdout, _, rc = security_audit._run_ps('Write-Output "中文测试"')

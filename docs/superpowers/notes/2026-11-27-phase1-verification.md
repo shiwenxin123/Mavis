@@ -93,6 +93,15 @@ SMOKE OK
 - `ActionSpec.summary` 目前未在工具描述中渲染
 - `check_user_accounts` 在无结果时静默返回空，缺少显式状态说明
 
+完整清单（含全部已延期的 Minor 项与规格未实现项）见
+[`2026-11-27-phase1-debt.md`](2026-11-27-phase1-debt.md)。
+
+**规格中尚未实现的项（第一阶段未做，登记于债务清单）**
+- 审计 JSONL 日志（spec §5.5）：尚未记录工具调用审计日志。
+- `structuredContent` / `outputSchema` 能力探测（spec §5.8）：尚未探测客户端能力并据此返回结构化输出。
+- 旧名称 → 新工具/动作映射与 README 迁移表（spec §6）：CLI 迁移属第三阶段，映射表尚未成文。
+- 正则搜索超时：`marvis_search` 的 `regex` 模式暂无扫描预算，延期到扫描预算设计完成后实现。
+
 ## 5. 结论
 
 第一阶段验收通过：测试全绿、lint 干净、版本与工具数符合预期、CLI 可用、

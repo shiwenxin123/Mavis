@@ -70,6 +70,69 @@
           }
         }
       ]
+    },
+    {
+      "group": "read",
+      "mcp_name": "marvis_read",
+      "title": "文件读取",
+      "summary": "读取文本、PDF、Word、Excel 等文档内容",
+      "actions": [
+        {
+          "id": "file",
+          "title": "读取文件",
+          "summary": "读取指定文件并返回截断后的文本内容",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.read:read",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "path"],
+            "properties": {
+              "action": {
+                "const": "file",
+                "description": "动作名"
+              },
+              "path": {
+                "type": "string",
+                "description": "要读取的文件路径"
+              },
+              "max_chars": {
+                "type": "integer",
+                "description": "返回内容的最大字符数",
+                "default": 10000,
+                "minimum": 100,
+                "maximum": 100000
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "group": "help",
+      "mcp_name": "marvis_help",
+      "title": "能力清单",
+      "summary": "列出可用工具组、动作与必填参数",
+      "actions": [
+        {
+          "id": "help",
+          "title": "查看能力",
+          "summary": "返回当前能力清单的摘要",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.help:help",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "help",
+                "description": "动作名"
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

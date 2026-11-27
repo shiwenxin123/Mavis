@@ -1,0 +1,3 @@
+marvis sample fixture
+This file exists so tool tests have something readable.
+marvis can search, read and describe its own capabilities.

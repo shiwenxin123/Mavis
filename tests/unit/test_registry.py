@@ -154,8 +154,9 @@ def test_non_object_arguments_and_unhashable_action_are_invalid():
 
 def test_mcp_tools_describe_actions_and_annotations():
     tools = ToolRegistry.load().mcp_tools()
-    assert len(tools) == 1
-    tool = tools[0]
+    by_name = {candidate.name: candidate for candidate in tools}
+    assert {"marvis_search", "marvis_read", "marvis_help"} <= set(by_name)
+    tool = by_name["marvis_search"]
     assert isinstance(tool, ToolDefinition)
     assert tool.name == "marvis_search"
     assert tool.description == "按名称、内容、大小、时间或正则搜索文件 动作: search（搜索文件）"

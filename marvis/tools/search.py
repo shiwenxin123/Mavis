@@ -49,4 +49,9 @@ def search(args: dict, policy: Policy) -> ToolResult:
 
     results = result.get("results") or []
     count = result.get("count", len(results))
-    return items(results, truncated=count > len(results), mode=result.get("mode", mode))
+    return items(
+        results,
+        truncated=count > len(results),
+        mode=result.get("mode", mode),
+        untrusted=True,
+    )

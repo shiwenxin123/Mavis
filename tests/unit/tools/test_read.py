@@ -49,15 +49,29 @@ def test_read_missing_path_is_invalid():
 
 
 def test_read_missing_dependency(monkeypatch):
-    monkeypatch.setattr(doc_analyzer, "read_file", lambda path: None)
+    def fake(path):
+        doc_analyzer._MISSING["pdfplumber"] = "python -m pip install pdfplumber"
+        return None
+
+    monkeypatch.setattr(doc_analyzer, "read_file", fake)
+    monkeypatch.setattr(doc_analyzer, "_MISSING", {})
+    r = read({"action": "file", "path": str(SAMPLE)}, _policy())
+    assert r.ok is False and r.error.code == DEPENDENCY_MISSING
+    assert "pip install pdfplumber" in (r.error.hint or "")
+
+
+def test_read_empty_file_with_stale_missing_is_internal(tmp_path, monkeypatch):
+    empty = tmp_path / "empty.txt"
+    empty.write_text("", encoding="utf-8")
     monkeypatch.setattr(
         doc_analyzer,
         "_MISSING",
         {"pdfplumber": "python -m pip install pdfplumber"},
     )
-    r = read({"action": "file", "path": str(SAMPLE)}, _policy())
-    assert r.ok is False and r.error.code == DEPENDENCY_MISSING
-    assert "pip install pdfplumber" in (r.error.hint or "")
+    policy = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    r = read({"action": "file", "path": str(empty)}, policy)
+    assert r.ok is False and r.error.code == INTERNAL
+    assert "empty.txt" in (r.error.message or "")
 
 
 def test_read_unreadable_content_is_internal(monkeypatch):

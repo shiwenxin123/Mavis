@@ -36,12 +36,13 @@ def read(args: dict, policy: Policy) -> ToolResult:
                 f"文件不存在: {resolved}",
                 hint="确认路径指向一个已存在的文件",
             )
+        before = set(doc_analyzer._MISSING)
         content = doc_analyzer.read_file(str(resolved))
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
 
     if content is None:
-        if doc_analyzer._MISSING:
+        if set(doc_analyzer._MISSING) != before:
             hint = "；".join(sorted(set(doc_analyzer._MISSING.values())))
             return err(
                 DEPENDENCY_MISSING,
@@ -50,8 +51,8 @@ def read(args: dict, policy: Policy) -> ToolResult:
             )
         return err(
             INTERNAL,
-            "无法读取文件内容",
-            hint="确认文件可读且格式受支持",
+            f"无法读取文件内容: {resolved}",
+            hint="确认文件非空、未超过读取上限且格式受支持",
         )
 
     try:

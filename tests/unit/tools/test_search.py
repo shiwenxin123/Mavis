@@ -19,6 +19,20 @@ def test_search_by_name_returns_items(tmp_path):
     assert r.ok is True
     assert r.data["count"] == 1 and r.data["items"][0]["name"] == "a.txt"
     assert r.meta["mode"] == "name"
+    assert r.meta["untrusted"] is True
+
+
+def test_search_content_mode_flags_untrusted(tmp_path):
+    (tmp_path / "a.txt").write_text("hello marvis", encoding="utf-8")
+    policy = _policy(tmp_path)
+    r = search(
+        {"action": "search", "mode": "content", "keyword": "marvis", "root": str(tmp_path)},
+        policy,
+    )
+    assert r.ok is True
+    assert r.data["count"] == 1
+    assert r.data["items"][0]["match_text"] == "hello marvis"
+    assert r.meta["untrusted"] is True
 
 
 def test_search_rejects_outside_root(tmp_path):

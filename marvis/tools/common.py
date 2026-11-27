@@ -1,9 +1,18 @@
-"""工具处理器共享辅助：核心层错误映射与统一文本读取。"""
+"""工具处理器共享辅助：核心层错误映射、统一文本读取与写操作确认流程。"""
 
 from pathlib import Path
+from typing import Any, Callable
 
-from marvis.contracts import DEPENDENCY_MISSING, INTERNAL, INVALID_ARGUMENT, ToolResult, err
+from marvis.contracts import (
+    DEPENDENCY_MISSING,
+    INTERNAL,
+    INVALID_ARGUMENT,
+    ToolResult,
+    err,
+    ok,
+)
 from marvis.core import doc_analyzer
+from marvis.policy import Policy, PolicyError
 
 _DEPENDENCY_MARKERS = ("pip install", "需要 ", "缺少依赖", "Tesseract")
 _UNSUPPORTED_PREFIXES = ("仅支持", "不支持", "无法")
@@ -64,3 +73,38 @@ def read_text_or_error(path: Path) -> tuple[str | None, ToolResult | None]:
         f"无法读取文件内容: {path}",
         hint="确认文件非空且未超过读取上限",
     )
+
+
+def preview_or_execute(
+    action_id: str,
+    args: dict,
+    policy: Policy,
+    preview_fn: Callable[[], Any],
+    execute_fn: Callable[[], Any],
+) -> ToolResult:
+    """写操作的统一两阶段流程：dry-run 预览发一次性令牌，执行时校验同一计划。
+
+    ``plan`` 由 ``args`` 去掉 ``dry_run``/``confirm_token`` 得到，调用方必须把
+    影响结果的路径替换为已解析的绝对路径，令牌才会绑定到具体目标。预览默认开启，
+    只有显式 ``dry_run=False`` 才进入执行分支。
+    """
+    plan = {key: value for key, value in args.items() if key not in ("dry_run", "confirm_token")}
+    if args.get("dry_run", True):
+        try:
+            result = preview_fn()
+            token = policy.make_confirm_token(action_id, plan)
+        except PolicyError as exc:
+            return err(exc.code, exc.message, hint=exc.hint)
+        except Exception as exc:  # 处理器不允许异常逃逸
+            return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+        return ok(result, dry_run=True, confirm_token=token)
+
+    try:
+        policy.require_write()
+        policy.consume_confirm_token(action_id, plan, str(args.get("confirm_token", "")))
+        result = execute_fn()
+    except PolicyError as exc:
+        return err(exc.code, exc.message, hint=exc.hint)
+    except Exception as exc:  # 处理器不允许异常逃逸
+        return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+    return ok(result, dry_run=False)

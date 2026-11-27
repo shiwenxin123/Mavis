@@ -573,6 +573,250 @@
           }
         }
       ]
+    },
+    {
+      "group": "files",
+      "mcp_name": "marvis_files",
+      "title": "文件整理",
+      "summary": "分析目录、查找重复与空目录，并批量重命名、压缩、合并与转码",
+      "actions": [
+        {
+          "id": "analyze",
+          "title": "目录分析",
+          "summary": "统计目录内文件数量、总大小与类别分布",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.files:analyze",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "analyze",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "要分析的目录路径"
+              },
+              "max_depth": {
+                "type": "integer",
+                "description": "扫描深度上限，省略表示不限",
+                "minimum": 1,
+                "maximum": 20
+              }
+            }
+          }
+        },
+        {
+          "id": "duplicates",
+          "title": "查找重复",
+          "summary": "按大小与 MD5 检测目录内的重复文件",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.files:duplicates",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "duplicates",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "要检测的目录路径，省略表示当前工作目录"
+              },
+              "max_depth": {
+                "type": "integer",
+                "description": "扫描深度上限，省略表示不限",
+                "minimum": 1,
+                "maximum": 20
+              }
+            }
+          }
+        },
+        {
+          "id": "empty_dirs",
+          "title": "查找空目录",
+          "summary": "列出目录下的所有空目录",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.files:empty_dirs",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "empty_dirs",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "要检测的目录路径"
+              }
+            }
+          }
+        },
+        {
+          "id": "rename",
+          "title": "批量重命名",
+          "summary": "按指定模式批量重命名目录内的文件",
+          "risk": "write",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.files:rename",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "rename",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "要重命名的目录路径，必须位于写根内"
+              },
+              "pattern": {
+                "type": "string",
+                "description": "重命名模式",
+                "enum": ["date-prefix", "lowercase", "sequential", "clean"],
+                "default": "lowercase"
+              },
+              "ext": {
+                "type": "string",
+                "description": "只处理该扩展名的文件，如 \".txt\""
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "为 true 时仅预览并返回确认令牌",
+                "default": true
+              },
+              "confirm_token": {
+                "type": "string",
+                "description": "执行时必填，取自同一 dry-run 返回的 confirm_token"
+              }
+            }
+          }
+        },
+        {
+          "id": "compress",
+          "title": "压缩图片",
+          "summary": "批量压缩目录内的 JPG/PNG/WebP 图片",
+          "risk": "write",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.files:compress",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "compress",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "要压缩的目录路径，必须位于写根内"
+              },
+              "quality": {
+                "type": "integer",
+                "description": "压缩质量 1..100",
+                "default": 85,
+                "minimum": 1,
+                "maximum": 100
+              },
+              "max_size": {
+                "type": "integer",
+                "description": "长边最大像素，超过则等比缩放，省略表示不缩放"
+              },
+              "ext": {
+                "type": "string",
+                "description": "只处理该扩展名的图片，如 \".png\""
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "为 true 时仅预览并返回确认令牌",
+                "default": true
+              },
+              "confirm_token": {
+                "type": "string",
+                "description": "执行时必填，取自同一 dry-run 返回的 confirm_token"
+              }
+            }
+          }
+        },
+        {
+          "id": "merge_pdf",
+          "title": "合并 PDF",
+          "summary": "把目录内所有 PDF 按路径顺序合并为一个文件",
+          "risk": "write",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.files:merge_pdf",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root", "output_path"],
+            "properties": {
+              "action": {
+                "const": "merge_pdf",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "待合并 PDF 所在目录"
+              },
+              "output_path": {
+                "type": "string",
+                "description": "合并后的 PDF 输出路径，必须位于写根内"
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "为 true 时仅预览并返回确认令牌",
+                "default": true
+              },
+              "confirm_token": {
+                "type": "string",
+                "description": "执行时必填，取自同一 dry-run 返回的 confirm_token"
+              }
+            }
+          }
+        },
+        {
+          "id": "encoding",
+          "title": "编码转换",
+          "summary": "检测目录内文本文件编码并转换为目标编码",
+          "risk": "write",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.files:encoding",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "encoding",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "要转换编码的目录路径，必须位于写根内"
+              },
+              "target_encoding": {
+                "type": "string",
+                "description": "目标编码名",
+                "default": "utf-8"
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "为 true 时仅预览并返回确认令牌",
+                "default": true
+              },
+              "confirm_token": {
+                "type": "string",
+                "description": "执行时必填，取自同一 dry-run 返回的 confirm_token"
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

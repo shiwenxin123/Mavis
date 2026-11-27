@@ -4,6 +4,8 @@
 ``run_powershell_env`` 全部被替换，测试不会创建计划任务、删除任务或执行任何命令。
 """
 
+import json
+
 import pytest
 
 from marvis.contracts import (
@@ -26,11 +28,19 @@ def _policy(monkeypatch, tmp_path, *, exec_allowed=False):
     else:
         monkeypatch.delenv("MARVIS_ALLOW_EXEC", raising=False)
     monkeypatch.setenv("MARVIS_ALLOW_WRITE", "1")
-    return Policy.from_env(
+    # 平台显式固定为 windows，避免依赖测试宿主；TASK_DIR 重定向到 tmp，防止写入 ~/.marvis。
+    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    policy = Policy.from_env(
         cwd=str(tmp_path),
         allowed_roots=(tmp_path,),
         write_roots=(tmp_path,),
     )
+    policy.platform = "windows"
+    return policy
+
+
+def _forbidden(*args, **kwargs):
+    raise AssertionError("门控拒绝时不得调用核心执行入口")
 
 
 # --- list -----------------------------------------------------------------
@@ -69,6 +79,7 @@ def test_list_maps_core_exception_to_internal(monkeypatch, tmp_path):
 def test_run_requires_exec_even_for_dry_run(monkeypatch, tmp_path):
     called = []
     monkeypatch.setattr(task_scheduler, "get_task", lambda name: called.append(name) or TASK)
+    monkeypatch.setattr(task_scheduler, "run_task", _forbidden)
     result = task.run_task_action(
         {"action": "task_run", "name": "demo"},
         _policy(monkeypatch, tmp_path),
@@ -117,6 +128,7 @@ def test_run_previews_stored_task(monkeypatch, tmp_path):
 
 def test_run_execute_without_token_is_denied(monkeypatch, tmp_path):
     monkeypatch.setattr(task_scheduler, "get_task", lambda name: dict(TASK))
+    monkeypatch.setattr(task_scheduler, "run_task", _forbidden)
     result = task.run_task_action(
         {"action": "task_run", "name": "demo", "dry_run": False},
         _policy(monkeypatch, tmp_path, exec_allowed=True),
@@ -177,6 +189,7 @@ def test_run_token_is_bound_to_name(monkeypatch, tmp_path):
 def test_delete_requires_exec_even_for_dry_run(monkeypatch, tmp_path):
     called = []
     monkeypatch.setattr(task_scheduler, "get_task", lambda name: called.append(name) or TASK)
+    monkeypatch.setattr(task_scheduler, "delete_task", _forbidden)
     result = task.delete_task_action(
         {"action": "task_delete", "name": "demo"},
         _policy(monkeypatch, tmp_path),
@@ -228,7 +241,9 @@ def test_delete_previews_and_executes(monkeypatch, tmp_path):
 
 
 def test_delete_false_after_existence_check_is_not_found(monkeypatch, tmp_path):
-    monkeypatch.setattr(task_scheduler, "get_task", lambda name: dict(TASK))
+    # 预览时任务存在，执行返回 False 且复查已不存在 → 并发删除 → NOT_FOUND。
+    responses = [dict(TASK), None]
+    monkeypatch.setattr(task_scheduler, "get_task", lambda name: responses.pop(0))
     monkeypatch.setattr(task_scheduler, "delete_task", lambda name: False)
     policy = _policy(monkeypatch, tmp_path, exec_allowed=True)
     preview = task.delete_task_action({"action": "task_delete", "name": "demo"}, policy)
@@ -243,6 +258,25 @@ def test_delete_false_after_existence_check_is_not_found(monkeypatch, tmp_path):
     )
     assert executed.ok is False
     assert executed.error.code == NOT_FOUND
+
+
+def test_delete_false_with_record_remaining_is_internal(monkeypatch, tmp_path):
+    # 注销失败时核心层保留记录，必须报 INTERNAL 而不是 NOT_FOUND。
+    monkeypatch.setattr(task_scheduler, "get_task", lambda name: dict(TASK))
+    monkeypatch.setattr(task_scheduler, "delete_task", lambda name: False)
+    policy = _policy(monkeypatch, tmp_path, exec_allowed=True)
+    preview = task.delete_task_action({"action": "task_delete", "name": "demo"}, policy)
+    executed = task.delete_task_action(
+        {
+            "action": "task_delete",
+            "name": "demo",
+            "dry_run": False,
+            "confirm_token": preview.meta["confirm_token"],
+        },
+        policy,
+    )
+    assert executed.ok is False
+    assert executed.error.code == INTERNAL
 
 
 # --- 注册脚本去插值 -------------------------------------------------------
@@ -260,11 +294,11 @@ def test_create_task_registration_passes_inputs_via_env(monkeypatch, tmp_path):
     monkeypatch.setattr(task_scheduler, "run_powershell_env", fake_run)
 
     hostile_name = "x' ; calc ; '"
-    hostile_url = "http://8.8.8.8/' ; calc ; '"
+    url = "http://8.8.8.8/task-token-abc"
     task_scheduler.create_task(
         hostile_name,
         "url-ping",
-        url=hostile_url,
+        url=url,
         schedule="daily:09:00",
     )
 
@@ -274,7 +308,7 @@ def test_create_task_registration_passes_inputs_via_env(monkeypatch, tmp_path):
     assert "$env:MARVIS_TASK_NAME" in script
     assert "$env:MARVIS_TASK_DESC" in script
     assert "$trigger = New-ScheduledTaskTrigger -Daily" in script
-    for text in (hostile_name, hostile_url):
+    for text in (hostile_name, url):
         assert any(text in value for value in env_params.values())
         assert text not in script
 
@@ -291,11 +325,168 @@ def test_create_task_script_command_passes_via_env(monkeypatch, tmp_path):
     monkeypatch.setattr(task_scheduler, "run_powershell_env", fake_run)
 
     hostile_command = "echo owned & calc.exe"
-    task_scheduler.create_task("safe-name", "script", command=hostile_command, schedule="daily:09:00")
+    task_scheduler.create_task(
+        "safe-name", "script", command=hostile_command, schedule="daily:09:00"
+    )
 
     script = captured["script"]
     assert any(hostile_command in value for value in captured["env"].values())
     assert hostile_command not in script
+
+
+# --- schedule 白名单 ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "schedule,expected",
+    [
+        ("daily:09:00", "New-ScheduledTaskTrigger -Daily -At '09:00'"),
+        ("daily:23:59", "New-ScheduledTaskTrigger -Daily -At '23:59'"),
+        ("weekly:monday:09:30", "New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '09:30'"),
+        ("hourly", "New-ScheduledTaskTrigger -Once -RepetitionInterval (New-TimeSpan -Hours 1)"),
+        ("every:15min", "New-ScheduledTaskTrigger -Once -RepetitionInterval (New-TimeSpan -Minutes 15)"),
+        ("every:2h", "New-ScheduledTaskTrigger -Once -RepetitionInterval (New-TimeSpan -Hours 2)"),
+    ],
+)
+def test_parse_schedule_accepts_valid_rules(schedule, expected):
+    assert task_scheduler._parse_schedule(schedule) == expected
+
+
+@pytest.mark.parametrize(
+    "schedule",
+    [
+        "daily:09'; calc; ':00",
+        "daily:25:00",
+        "daily:09:60",
+        "daily:09",
+        "weekly:Funday:09:00",
+        "weekly:Monday:99:99",
+        "weekly:Monday:09'; calc; '",
+        "every:abc",
+        "every:0min",
+        "every:5x",
+    ],
+)
+def test_parse_schedule_rejects_invalid_rules(schedule):
+    with pytest.raises(ValueError):
+        task_scheduler._parse_schedule(schedule)
+
+
+def test_create_task_rejects_unsafe_schedule_before_writing(monkeypatch, tmp_path):
+    captured = []
+    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(
+        task_scheduler,
+        "run_powershell_env",
+        lambda *args, **kwargs: captured.append(args) or ("", "", 0),
+    )
+    with pytest.raises(ValueError):
+        task_scheduler.create_task(
+            "demo", "script", command="echo hi", schedule="daily:09'; calc; ':00"
+        )
+    assert captured == []
+    assert list((tmp_path / "tasks").glob("*.json")) == []
+
+
+# --- exec 命令分支的注入防护 ----------------------------------------------
+
+
+def _capture_register(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_run(script, env_params, timeout=30):
+        captured["script"] = script
+        captured["env"] = env_params
+        return "", "", 0
+
+    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(task_scheduler, "run_powershell_env", fake_run)
+    return captured
+
+
+def test_create_task_rejects_unsafe_url(monkeypatch, tmp_path):
+    captured = _capture_register(monkeypatch, tmp_path)
+    for url in [
+        "http://8.8.8.8/' ; calc ; '",
+        "http://8.8.8.8/a b",
+        "file:///C:/Windows/win.ini",
+        "javascript:alert(1)",
+    ]:
+        with pytest.raises(ValueError):
+            task_scheduler.create_task("demo", "url-ping", url=url, schedule="daily:09:00")
+    assert captured == {}
+    assert list((tmp_path / "tasks").glob("*.json")) == []
+
+
+def test_remind_message_escapes_single_quotes(monkeypatch, tmp_path):
+    captured = _capture_register(monkeypatch, tmp_path)
+    task_scheduler.create_task(
+        "demo", "remind", command="it's me", schedule="daily:09:00"
+    )
+    exec_cmd = captured["env"]["MARVIS_TASK_EXEC"]
+    assert "it''s me" in exec_cmd
+    assert "it's me" not in exec_cmd
+
+
+def test_default_command_uses_sanitized_name(monkeypatch, tmp_path):
+    captured = _capture_register(monkeypatch, tmp_path)
+    hostile_name = "x'; calc; '"
+    task_scheduler.create_task(
+        hostile_name, "file-watch", watch_path=str(tmp_path), schedule="daily:09:00"
+    )
+    exec_cmd = captured["env"]["MARVIS_TASK_EXEC"]
+    sanitized = "".join(c if c.isalnum() or c in "-_" else "_" for c in hostile_name)
+    assert f"run_task('{sanitized}')" in exec_cmd
+    assert f"run_task('{hostile_name}')" not in exec_cmd
+
+
+# --- delete_task 注销结果 --------------------------------------------------
+
+
+def _write_task_record(tmp_path, name="demo"):
+    directory = tmp_path / "tasks"
+    directory.mkdir(exist_ok=True)
+    path = directory / f"{name}.json"
+    path.write_text(json.dumps({"name": name}), encoding="utf-8")
+    return path
+
+
+def test_delete_task_keeps_record_when_unregister_fails(monkeypatch, tmp_path):
+    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    path = _write_task_record(tmp_path)
+    monkeypatch.setattr(
+        task_scheduler,
+        "run_powershell_env",
+        lambda *args, **kwargs: ("", "Access is denied", 1),
+    )
+    assert task_scheduler.delete_task("demo") is False
+    assert path.exists()
+
+
+def test_delete_task_treats_missing_registration_as_success(monkeypatch, tmp_path):
+    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    path = _write_task_record(tmp_path)
+    monkeypatch.setattr(
+        task_scheduler,
+        "run_powershell_env",
+        lambda *args, **kwargs: (
+            "",
+            "No MSFT_ScheduledTask objects found with property 'TaskName'",
+            1,
+        ),
+    )
+    assert task_scheduler.delete_task("demo") is True
+    assert not path.exists()
+
+
+def test_delete_task_returns_true_and_removes_record_on_success(monkeypatch, tmp_path):
+    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    path = _write_task_record(tmp_path)
+    monkeypatch.setattr(
+        task_scheduler, "run_powershell_env", lambda *args, **kwargs: ("", "", 0)
+    )
+    assert task_scheduler.delete_task("demo") is True
+    assert not path.exists()
 
 
 # --- 清单与注册表 ---------------------------------------------------------

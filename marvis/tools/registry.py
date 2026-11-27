@@ -107,6 +107,7 @@ def _validate_value(value: object, schema: dict, path: str) -> list[str]:
         properties = schema.get("properties")
         if not isinstance(properties, dict):
             properties = {}
+        additional = schema.get("additionalProperties")
         required = schema.get("required")
         if isinstance(required, list):
             for name in required:
@@ -115,7 +116,12 @@ def _validate_value(value: object, schema: dict, path: str) -> list[str]:
         for name, item in value.items():
             child = _join(path, name)
             if name not in properties:
-                errors.append(f"{child}: unknown parameter")
+                # 遵循 JSON Schema 语义：只有显式 additionalProperties: false 才拒绝
+                # 未声明键；缺省或为 true 时接受任意键（如 workflow params 的自由对象）。
+                if additional is False:
+                    errors.append(f"{child}: unknown parameter")
+                elif isinstance(additional, dict):
+                    errors.extend(_validate_value(item, additional, child))
                 continue
             sub_schema = properties[name]
             if isinstance(sub_schema, dict):

@@ -119,7 +119,7 @@ def run_action(args: dict, policy: Policy) -> ToolResult:
         return err(
             NOT_FOUND,
             f"工作流不存在: {name}",
-            hint="先用 workflow_list 查看现有工作流与内置模板",
+            hint="内置模板需先创建为自定义工作流后才能执行；可用 workflow_list 查看现有工作流与模板",
         )
 
     def preview() -> dict:

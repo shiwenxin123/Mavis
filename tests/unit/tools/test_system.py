@@ -134,6 +134,26 @@ def test_preview_or_execute_reserved_meta_cannot_be_overridden(tmp_path):
     assert result.meta["untrusted"] is True
 
 
+def test_preview_or_execute_maps_execute_time_error_dict(tmp_path):
+    policy = _policy(tmp_path, allow_exec=True)
+    preview = preview_or_execute(
+        "x",
+        {"action": "x"},
+        policy,
+        lambda: {"ok": True},
+        lambda: {"ok": True},
+    )
+    executed = preview_or_execute(
+        "x",
+        {"action": "x", "dry_run": False, "confirm_token": preview.meta["confirm_token"]},
+        policy,
+        lambda: {"ok": True},
+        lambda: {"error": "无法执行该操作"},
+    )
+    assert executed.ok is False
+    assert executed.error.code == INVALID_ARGUMENT
+
+
 def test_ports_requires_network(tmp_path):
     policy = _policy(tmp_path)
     policy.allow_network = False

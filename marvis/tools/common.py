@@ -117,6 +117,9 @@ def preview_or_execute(
         return err(exc.code, exc.message, hint=exc.hint)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+    # 执行阶段的核心错误不能包装成 ok=True，统一走与只读动作相同的错误映射。
+    if isinstance(result, dict) and result.get("error"):
+        return map_core_error(result, action=action_id)
     result_meta = {**extra, "dry_run": False}
     if isinstance(result, list):
         return items(result, **result_meta)

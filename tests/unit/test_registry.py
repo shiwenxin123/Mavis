@@ -307,9 +307,76 @@ def test_validate_args_accepts_valid_payload():
 
 
 def test_validate_args_rejects_unknown_key():
-    schema = _object_schema(root={"type": "string"})
+    schema = {**_object_schema(root={"type": "string"}), "additionalProperties": False}
     problems = validate_args(schema, {"action": "search", "root": ".", "bogus": 1})
     assert any("bogus" in problem and "unknown" in problem for problem in problems)
+
+
+def test_validate_args_allows_unknown_keys_when_additional_properties_absent():
+    schema = _object_schema(root={"type": "string"})
+    assert validate_args(schema, {"action": "search", "root": ".", "bogus": 1}) == []
+
+
+def test_validate_args_allows_unknown_keys_when_additional_properties_true():
+    schema = {**_object_schema(root={"type": "string"}), "additionalProperties": True}
+    assert validate_args(schema, {"action": "search", "root": ".", "extra": True}) == []
+
+
+def test_validate_args_accepts_free_form_object():
+    schema = _object_schema(params={"type": "object", "description": "自由参数对象"})
+    payload = {"action": "search", "params": {"project_name": "mavis", "count": 3}}
+    assert validate_args(schema, payload) == []
+
+
+def test_registry_workflow_run_params_roundtrip(monkeypatch, tmp_path):
+    """注册表路径必须接受自由 params 对象并完成 dry-run → execute。"""
+    from marvis.core import workflow as workflow_core
+
+    calls = []
+    monkeypatch.setattr(
+        workflow_core,
+        "get_workflow",
+        lambda name: {"name": name, "steps": []},
+    )
+    monkeypatch.setattr(
+        workflow_core,
+        "run_workflow",
+        lambda name, params=None: calls.append((name, params))
+        or {"workflow": name, "results": []},
+    )
+    monkeypatch.setenv("MARVIS_ALLOW_EXEC", "1")
+    monkeypatch.setenv("MARVIS_ALLOW_WRITE", "1")
+    policy = Policy.from_env(
+        cwd=str(tmp_path),
+        allowed_roots=(tmp_path,),
+        write_roots=(tmp_path,),
+    )
+    policy.platform = "windows"
+    registry = get_registry()
+
+    preview = registry.call(
+        "marvis_workflow",
+        {"action": "workflow_run", "name": "demo", "params": {"project_name": "mavis"}},
+        policy,
+    )
+    assert preview.ok is True
+    assert preview.meta["dry_run"] is True
+    assert calls == []
+
+    executed = registry.call(
+        "marvis_workflow",
+        {
+            "action": "workflow_run",
+            "name": "demo",
+            "params": {"project_name": "mavis"},
+            "dry_run": False,
+            "confirm_token": preview.meta["confirm_token"],
+        },
+        policy,
+    )
+    assert executed.ok is True
+    assert executed.meta["dry_run"] is False
+    assert calls == [("demo", {"project_name": "mavis"})]
 
 
 def test_validate_args_rejects_bool_for_integer():
@@ -359,6 +426,7 @@ def test_validate_args_items_and_nested_object():
                 "type": "object",
                 "required": ["field"],
                 "properties": {"field": {"type": "string"}},
+                "additionalProperties": False,
             },
         },
     )

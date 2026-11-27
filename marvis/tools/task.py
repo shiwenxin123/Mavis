@@ -117,9 +117,19 @@ def delete_task_action(args: dict, policy: Policy) -> ToolResult:
         lambda: task_scheduler.delete_task(name),
         meta={"untrusted": True},
     )
-    # 预览前已确认任务存在；执行时返回 False 说明文件在两步之间消失（并发删除），
-    # 目标已不存在，因此按 NOT_FOUND 而不是 INTERNAL 报告。
+    # 预览前已确认任务存在；执行返回 False 有两种可能：任务在两步之间被并发删除，
+    # 或计划任务注销失败（核心层保留记录）。复查记录是否存在以区分 NOT_FOUND/INTERNAL。
     if result.ok and result.meta.get("dry_run") is False and result.data is False:
+        try:
+            remaining = task_scheduler.get_task(name)
+        except Exception as exc:  # 处理器不允许异常逃逸
+            return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+        if remaining is not None:
+            return err(
+                INTERNAL,
+                f"任务注销失败，任务记录保留: {name}",
+                hint="检查 Windows 任务计划程序权限后重试",
+            )
         return err(
             NOT_FOUND,
             f"任务不存在或已被删除: {name}",

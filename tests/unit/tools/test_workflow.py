@@ -23,11 +23,19 @@ def _policy(monkeypatch, tmp_path, *, exec_allowed=False):
     else:
         monkeypatch.delenv("MARVIS_ALLOW_EXEC", raising=False)
     monkeypatch.setenv("MARVIS_ALLOW_WRITE", "1")
-    return Policy.from_env(
+    # WORKFLOW_DIR 重定向到 tmp，避免任何测试写入 ~/.marvis。
+    monkeypatch.setattr(workflow_core, "WORKFLOW_DIR", str(tmp_path / "workflows"))
+    policy = Policy.from_env(
         cwd=str(tmp_path),
         allowed_roots=(tmp_path,),
         write_roots=(tmp_path,),
     )
+    policy.platform = "windows"
+    return policy
+
+
+def _forbidden(*args, **kwargs):
+    raise AssertionError("门控拒绝时不得调用核心执行入口")
 
 
 # --- list -----------------------------------------------------------------
@@ -71,6 +79,7 @@ def test_run_requires_exec_even_for_dry_run(monkeypatch, tmp_path):
     monkeypatch.setattr(
         workflow_core, "get_workflow", lambda name: called.append(name) or WF
     )
+    monkeypatch.setattr(workflow_core, "run_workflow", _forbidden)
     result = workflow.run_action(
         {"action": "workflow_run", "name": "demo"},
         _policy(monkeypatch, tmp_path),
@@ -119,6 +128,7 @@ def test_run_previews_workflow_and_params(monkeypatch, tmp_path):
 
 def test_run_execute_without_token_is_denied(monkeypatch, tmp_path):
     monkeypatch.setattr(workflow_core, "get_workflow", lambda name: dict(WF))
+    monkeypatch.setattr(workflow_core, "run_workflow", _forbidden)
     result = workflow.run_action(
         {"action": "workflow_run", "name": "demo", "dry_run": False},
         _policy(monkeypatch, tmp_path, exec_allowed=True),
@@ -194,6 +204,10 @@ def test_run_maps_core_exception_to_internal(monkeypatch, tmp_path):
         {"project_name": "a$calc"},
         {"project_name": "a`calc"},
         {"project_name": "a\ncalc"},
+        {"project_name": "a\rcalc"},
+        {"project_name": "%PATH%"},
+        {"project_name": "mаvis"},  # 西里尔字母 а
+        {"project_name": "{x}"},
         {"project_name": "a>b"},
         {"project_name": "a<b"},
         {"project_name": "a(b)"},

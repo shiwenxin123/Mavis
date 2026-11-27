@@ -3,6 +3,7 @@
 import os
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -223,3 +224,46 @@ def test_platform_name_mapping():
         sys.platform, sys.platform
     )
     assert Policy.from_env().platform == expected
+
+
+def test_system_write_deny_roots_are_configured():
+    assert policy_module.SYSTEM_WRITE_DENY_ROOTS
+
+
+def test_system_write_deny_roots_block_writes_not_reads(monkeypatch, tmp_path):
+    system_dir = tmp_path / "system"
+    system_dir.mkdir()
+    monkeypatch.setattr(policy_module, "SYSTEM_WRITE_DENY_ROOTS", (system_dir.resolve(),))
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    assert p.resolve_path(str(system_dir / "x")) == (system_dir / "x").resolve()
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path(str(system_dir / "x"), for_write=True)
+    assert e.value.code == "POLICY_DENIED"
+    assert e.value.hint
+    # 非系统目录的写仍然通过
+    assert p.resolve_path(str(tmp_path / "ok.txt"), for_write=True) == (
+        tmp_path / "ok.txt"
+    ).resolve()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only")
+def test_windows_system_directory_write_denied(tmp_path):
+    system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    drive_root = Path(system_root.anchor)
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(drive_root,), write_roots=(drive_root,))
+    target = str(system_root / "System32" / "x")
+    assert p.resolve_path(target) == Path(target).resolve()  # 读允许
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path(target, for_write=True)
+    assert e.value.code == "POLICY_DENIED"
+    assert "system" in e.value.hint.lower()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX-only")
+def test_posix_system_directory_write_denied(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(Path("/"),), write_roots=(Path("/"),))
+    assert p.resolve_path("/etc/passwd") == Path("/etc/passwd").resolve()  # 读允许
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path("/etc/passwd", for_write=True)
+    assert e.value.code == "POLICY_DENIED"
+    assert "system" in e.value.hint.lower()

@@ -31,6 +31,45 @@ _TOKEN_LOCK = threading.Lock()
 _USED_TOKENS: set[str] = set()
 
 
+def _dedupe_resolved_roots(candidates: list[Path]) -> tuple[Path, ...]:
+    seen: set[str] = set()
+    roots: list[Path] = []
+    for candidate in candidates:
+        try:
+            resolved = candidate.expanduser().resolve()
+        except (OSError, RuntimeError):
+            continue
+        key = os.path.normcase(str(resolved))
+        if key in seen:
+            continue
+        seen.add(key)
+        roots.append(resolved)
+    return tuple(roots)
+
+
+def _system_write_deny_roots() -> tuple[Path, ...]:
+    if sys.platform == "win32":
+        candidates = [Path(os.environ.get("SystemRoot", r"C:\Windows"))]
+        program_files = os.environ.get("ProgramFiles")
+        candidates.append(Path(program_files) if program_files else Path(r"C:\Program Files"))
+        program_files_x86 = os.environ.get("ProgramFiles(x86)")
+        if program_files_x86:
+            candidates.append(Path(program_files_x86))
+        program_data = os.environ.get("ProgramData")
+        candidates.append(Path(program_data) if program_data else Path(r"C:\ProgramData"))
+        return _dedupe_resolved_roots(candidates)
+    return _dedupe_resolved_roots(
+        [
+            Path(path)
+            for path in ("/etc", "/bin", "/sbin", "/usr", "/boot", "/sys", "/proc", "/dev")
+        ]
+    )
+
+
+# 写操作永远不允许落在系统目录内，即使它同时位于某个显式写根中。
+SYSTEM_WRITE_DENY_ROOTS: tuple[Path, ...] = _system_write_deny_roots()
+
+
 class PolicyError(Exception):
     """策略拒绝。``code`` 供工具层映射为结构化错误码，``hint`` 始终非空。"""
 
@@ -168,6 +207,14 @@ class Policy:
                 POLICY_DENIED,
                 "path is outside the allowed roots",
                 hint="use a path inside one of the allowed roots",
+            )
+        if for_write and any(
+            _is_within(root, target) for root in SYSTEM_WRITE_DENY_ROOTS
+        ):
+            raise PolicyError(
+                POLICY_DENIED,
+                "writing to system directories is not allowed",
+                hint="writing to system directories is not allowed",
             )
         if for_write and not any(_is_within(root, target) for root in self.write_roots):
             raise PolicyError(

@@ -1,0 +1,97 @@
+{
+  "version": 3,
+  "groups": [
+    {
+      "group": "web",
+      "mcp_name": "marvis_web",
+      "title": "网页工具",
+      "summary": "搜索网页、读取网页正文并监控页面变化，只允许访问公网 http/https 目标",
+      "actions": [
+        {
+          "id": "web_search",
+          "title": "网页搜索",
+          "summary": "使用 Bing 搜索关键词并返回标题、链接与摘要",
+          "risk": "network",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.web:search",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "query"],
+            "properties": {
+              "action": {
+                "const": "web_search",
+                "description": "动作名"
+              },
+              "query": {
+                "type": "string",
+                "description": "搜索关键词"
+              },
+              "count": {
+                "type": "integer",
+                "description": "返回结果数量上限",
+                "default": 10,
+                "minimum": 1,
+                "maximum": 50
+              }
+            }
+          }
+        },
+        {
+          "id": "web_read",
+          "title": "读取网页",
+          "summary": "抓取网页并返回纯文本正文、元信息与链接摘要",
+          "risk": "network",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.web:read",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "url"],
+            "properties": {
+              "action": {
+                "const": "web_read",
+                "description": "动作名"
+              },
+              "url": {
+                "type": "string",
+                "description": "要读取的公网 http/https URL"
+              },
+              "max_length": {
+                "type": "integer",
+                "description": "返回正文字符数上限",
+                "default": 5000,
+                "minimum": 100,
+                "maximum": 50000
+              }
+            }
+          }
+        },
+        {
+          "id": "web_monitor",
+          "title": "监控页面",
+          "summary": "抓取页面并与本地快照比较，可选检测关键词是否出现",
+          "risk": "network",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.web:monitor",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "url"],
+            "properties": {
+              "action": {
+                "const": "web_monitor",
+                "description": "动作名"
+              },
+              "url": {
+                "type": "string",
+                "description": "要监控的公网 http/https URL"
+              },
+              "keyword": {
+                "type": "string",
+                "description": "可选的关键词，命中时返回上下文"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

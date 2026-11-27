@@ -6,33 +6,147 @@ Marvis 网页信息搜索与监控 — 网页抓取、内容提取、变化监�
 """
 
 import hashlib
+import ipaddress
 import json
 import os
 import re
+import socket
+import urllib.error
+import urllib.request
 from datetime import datetime
 from typing import Optional
-from urllib.parse import quote_plus, urlparse
-
-from marvis.utils.shell import run_powershell
+from urllib.parse import quote_plus, urljoin, urlparse
 
 SNAPSHOT_DIR = os.path.join(os.path.expanduser("~"), ".marvis", "web_snapshots")
+
+# 工具层据此把被拒绝的目标映射为 POLICY_DENIED；核心层其它失败保持普通错误。
+BLOCKED_TARGET_MARKER = "不允许访问"
+
+_USER_AGENT = "Mozilla/5.0 (compatible; Marvis/3.0)"
+_MAX_REDIRECTS = 3
+_REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 
 
 def ensure_snapshot_dir():
     os.makedirs(SNAPSHOT_DIR, exist_ok=True)
 
 
-def fetch_page(url: str, timeout: int = 15) -> tuple[str, str, int]:
-    """抓取网页 HTML，返回 (html, error, returncode)"""
-    ps_script = f"""
-try {{
-    $resp = Invoke-WebRequest -Uri '{url}' -UseBasicParsing -TimeoutSec {timeout} -MaximumRedirection 5
-    $resp.Content
-}} catch {{
-    Write-Error $_.Exception.Message
-}}
-"""
-    return run_powershell(ps_script, timeout=timeout + 10)
+class _NO_REDIRECT(urllib.request.HTTPRedirectHandler):
+    """禁止 urllib 自动跟随 3xx，由 :func:`fetch_page` 逐跳校验后手动跟随。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPEN = urllib.request.build_opener(_NO_REDIRECT).open
+
+
+def _validate_url(url: str) -> Optional[str]:
+    """校验 URL 结构与协议；返回人类可读的中文原因，``None`` 表示通过。"""
+    if not isinstance(url, str) or not url.strip():
+        return f"{BLOCKED_TARGET_MARKER}：URL 不能为空"
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        return f"{BLOCKED_TARGET_MARKER}：URL 不能包含空白或控制字符"
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return f"{BLOCKED_TARGET_MARKER}：URL 格式不合法"
+    if parsed.scheme.lower() not in ("http", "https"):
+        return f"{BLOCKED_TARGET_MARKER}：仅支持 http/https URL"
+    if parsed.username is not None or parsed.password is not None:
+        return f"{BLOCKED_TARGET_MARKER}：URL 不能包含用户凭据"
+    if not parsed.hostname:
+        return f"{BLOCKED_TARGET_MARKER}：URL 缺少主机名"
+    return None
+
+
+def _assert_public_host(host: str) -> Optional[str]:
+    """解析主机并拒绝任何内网/保留地址；解析失败同样拒绝（fail-closed）。"""
+    if not host:
+        return f"{BLOCKED_TARGET_MARKER}：URL 缺少主机名"
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (OSError, UnicodeError):
+        return f"解析主机地址失败: {host}"
+    if not infos:
+        return f"解析主机地址失败: {host}"
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(str(info[4][0]))
+        except ValueError:
+            return f"解析主机地址失败: {host}"
+        if (
+            address.is_private
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_reserved
+            or address.is_multicast
+            or address.is_unspecified
+        ):
+            return f"{BLOCKED_TARGET_MARKER}：目标主机 {host} 指向内网或保留地址"
+    return None
+
+
+def _target_problem(url: str) -> Optional[str]:
+    problem = _validate_url(url)
+    if problem is not None:
+        return problem
+    return _assert_public_host(urlparse(url).hostname or "")
+
+
+def fetch_page(
+    url: str, timeout: int = 15, max_bytes: int = 5_000_000
+) -> tuple[str, str, int]:
+    """抓取网页 HTML，返回 ``(文本, 错误, 返回码)``，失败时返回 ``("", 错误, -1)``。
+
+    只允许公网 ``http/https`` 目标；每一跳（含相对 ``Location`` 解析后的绝对地址）
+    都重新校验，最多手动跟随 3 次重定向。响应按声明字符集解码（回退 UTF-8，
+    无法解码的字节替换），最多读取 ``max_bytes`` 字节。全程不使用 shell。
+    """
+    current = url
+    redirects = 0
+    while True:
+        problem = _target_problem(current)
+        if problem is not None:
+            return "", problem, -1
+        try:
+            request = urllib.request.Request(current, headers={"User-Agent": _USER_AGENT})
+            with _OPEN(request, timeout=timeout) as response:
+                status = getattr(response, "status", 200)
+                if status in _REDIRECT_CODES:
+                    location = response.headers.get("Location")
+                    if not location:
+                        return "", "重定向响应缺少 Location", -1
+                    if redirects >= _MAX_REDIRECTS:
+                        return "", f"重定向次数超过上限（{_MAX_REDIRECTS}）", -1
+                    current = urljoin(current, location)
+                    redirects += 1
+                    continue
+                charset = response.headers.get_content_charset() or "utf-8"
+                body = response.read(max_bytes)
+                try:
+                    text = body.decode(charset, errors="replace")
+                except LookupError:  # 服务端声明的字符集无法识别时回退 UTF-8
+                    text = body.decode("utf-8", errors="replace")
+                return text, "", 0
+        except urllib.error.HTTPError as exc:
+            # 自定义 redirect_request 返回 None 时，3xx 会以 HTTPError 抛出。
+            if exc.code in _REDIRECT_CODES:
+                location = exc.headers.get("Location") if exc.headers is not None else None
+                if not location:
+                    return "", "重定向响应缺少 Location", -1
+                if redirects >= _MAX_REDIRECTS:
+                    return "", f"重定向次数超过上限（{_MAX_REDIRECTS}）", -1
+                current = urljoin(current, location)
+                redirects += 1
+                continue
+            return "", f"HTTP {exc.code}: {exc.reason}", -1
+        except urllib.error.URLError as exc:
+            return "", f"请求失败: {exc.reason}", -1
+        except TimeoutError as exc:
+            return "", f"请求超时: {exc}", -1
+        except (ValueError, OSError) as exc:
+            return "", f"请求失败: {exc}", -1
 
 
 def extract_text(html: str) -> str:

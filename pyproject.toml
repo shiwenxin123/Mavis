@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "marvis"
-version = "2.0.0"
+dynamic = ["version"]
 description = "通用 AI 智能助手核心库 — 文件搜索、文档分析、系统管理、安全巡检、工作流引擎。灵感源自腾讯 Marvis 马维斯。"
 readme = "README.md"
 license = {text = "MIT"}
@@ -17,12 +17,12 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Operating System :: OS Independent",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
@@ -38,11 +38,16 @@ full = [
     "beautifulsoup4>=4.12",
 ]
 mcp = [
-    "mcp>=1.0",
+    "mcp>=1.30,<2",
 ]
 ocr = [
     "Pillow>=10.0",
     "pytesseract>=0.3",
+]
+dev = [
+    "pytest>=8",
+    "anyio>=4",
+    "ruff>=0.6",
 ]
 
 [project.scripts]
@@ -53,5 +58,18 @@ marvis-mcp = "marvis.mcp.server:main"
 where = ["."]
 include = ["marvis*"]
 
+[tool.setuptools.dynamic]
+version = {attr = "marvis.version.__version__"}
+
 [tool.setuptools.package-data]
 marvis = ["../adapters/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E9", "F"]

@@ -7,7 +7,6 @@
 from pathlib import Path
 
 from marvis.contracts import (
-    DEPENDENCY_MISSING,
     INTERNAL,
     INVALID_ARGUMENT,
     NOT_FOUND,
@@ -17,7 +16,7 @@ from marvis.contracts import (
 )
 from marvis.core import doc_analyzer
 from marvis.policy import Policy, PolicyError
-from marvis.tools.common import map_core_error
+from marvis.tools.common import map_core_error, read_text_or_error
 
 _CHART_TYPES = frozenset({"line", "bar", "hist", "pie", "scatter", "auto"})
 _DEFAULT_CHART_TYPE = "auto"
@@ -39,41 +38,17 @@ def _resolve_path(
         return None, err(exc.code, exc.message, hint=exc.hint)
 
 
-def _read_text(resolved: Path) -> tuple[str | None, ToolResult | None]:
-    """读取文本；``(内容, 错误结果)`` 恰好一个为 ``None``。"""
-    try:
-        if not resolved.is_file():
-            return None, err(
-                NOT_FOUND,
-                f"文件不存在: {resolved}",
-                hint="确认路径指向一个已存在的文件",
-            )
-        before = set(doc_analyzer._MISSING)
-        content = doc_analyzer.read_file(str(resolved))
-    except Exception as exc:  # 处理器不允许异常逃逸
-        return None, err(INTERNAL, f"{type(exc).__name__}: {exc}")
-
-    if content is None:
-        if set(doc_analyzer._MISSING) != before:
-            hint = "；".join(sorted(set(doc_analyzer._MISSING.values())))
-            return None, err(
-                DEPENDENCY_MISSING,
-                "读取该文件需要未安装的可选依赖",
-                hint=hint,
-            )
-        return None, err(
-            INTERNAL,
-            f"无法读取文件内容: {resolved}",
-            hint="确认文件非空、未超过读取上限且格式受支持",
-        )
-    return content, None
-
-
 def analyze_contract(args: dict, policy: Policy) -> ToolResult:
     resolved, failure = _resolve_path(args, policy)
     if failure is not None:
         return failure
-    content, failure = _read_text(resolved)
+    if not resolved.is_file():
+        return err(
+            NOT_FOUND,
+            f"文件不存在: {resolved}",
+            hint="确认路径指向一个已存在的文件",
+        )
+    content, failure = read_text_or_error(resolved)
     if failure is not None:
         return failure
 
@@ -90,7 +65,13 @@ def analyze_polish(args: dict, policy: Policy) -> ToolResult:
     resolved, failure = _resolve_path(args, policy)
     if failure is not None:
         return failure
-    content, failure = _read_text(resolved)
+    if not resolved.is_file():
+        return err(
+            NOT_FOUND,
+            f"文件不存在: {resolved}",
+            hint="确认路径指向一个已存在的文件",
+        )
+    content, failure = read_text_or_error(resolved)
     if failure is not None:
         return failure
 
@@ -120,7 +101,7 @@ def analyze_data(args: dict, policy: Policy) -> ToolResult:
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
     if isinstance(result, dict) and result.get("error"):
         return map_core_error(result, action="analyze_data")
-    return ok(result)
+    return ok(result, untrusted=True)
 
 
 def analyze_chart(args: dict, policy: Policy) -> ToolResult:

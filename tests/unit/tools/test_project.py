@@ -26,6 +26,7 @@ def test_scan_with_dot_root_returns_tech_stack_and_total_files(tmp_path, monkeyp
     assert r.data["total_files"] == 3
     assert any(item["lang"] == "Python" for item in r.data["tech_stack"])
     assert Path(r.data["root"]) == tmp_path.resolve()
+    assert r.meta["untrusted"] is True
 
 
 def test_scan_max_depth_is_passed_through(tmp_path, monkeypatch):
@@ -54,6 +55,7 @@ def test_deps_returns_parsed_dict(tmp_path):
     r = project_deps({"action": "project_deps", "root": str(tmp_path)}, _policy(tmp_path))
     assert r.ok is True and isinstance(r.data, dict)
     assert r.data["pip"] == ["requests", "flask"]
+    assert r.meta["untrusted"] is True
 
 
 def test_deps_of_empty_project_is_empty_dict(tmp_path):

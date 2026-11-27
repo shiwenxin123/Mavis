@@ -1,16 +1,8 @@
 """``marvis_read`` 处理器：策略校验路径后读取文档内容，并限制返回长度。"""
 
-from marvis.contracts import (
-    DEPENDENCY_MISSING,
-    INTERNAL,
-    INVALID_ARGUMENT,
-    NOT_FOUND,
-    ToolResult,
-    err,
-    ok,
-)
-from marvis.core import doc_analyzer
+from marvis.contracts import INVALID_ARGUMENT, NOT_FOUND, ToolResult, err, ok
 from marvis.policy import Policy, PolicyError
+from marvis.tools.common import read_text_or_error
 
 DEFAULT_MAX_CHARS = 10000
 
@@ -29,31 +21,16 @@ def read(args: dict, policy: Policy) -> ToolResult:
     except PolicyError as exc:
         return err(exc.code, exc.message, hint=exc.hint)
 
-    try:
-        if not resolved.is_file():
-            return err(
-                NOT_FOUND,
-                f"文件不存在: {resolved}",
-                hint="确认路径指向一个已存在的文件",
-            )
-        before = set(doc_analyzer._MISSING)
-        content = doc_analyzer.read_file(str(resolved))
-    except Exception as exc:  # 处理器不允许异常逃逸
-        return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-
-    if content is None:
-        if set(doc_analyzer._MISSING) != before:
-            hint = "；".join(sorted(set(doc_analyzer._MISSING.values())))
-            return err(
-                DEPENDENCY_MISSING,
-                "读取该文件需要未安装的可选依赖",
-                hint=hint,
-            )
+    if not resolved.is_file():
         return err(
-            INTERNAL,
-            f"无法读取文件内容: {resolved}",
-            hint="确认文件非空、未超过读取上限且格式受支持",
+            NOT_FOUND,
+            f"文件不存在: {resolved}",
+            hint="确认路径指向一个已存在的文件",
         )
+
+    content, failure = read_text_or_error(resolved)
+    if failure is not None:
+        return failure
 
     try:
         max_chars = int(args.get("max_chars", DEFAULT_MAX_CHARS))

@@ -77,16 +77,18 @@ def test_missing_path_is_invalid():
     assert "path" in (r.error.message or "")
 
 
-def test_read_missing_dependency(monkeypatch):
+def test_read_missing_dependency(tmp_path, monkeypatch):
+    pdf = tmp_path / "doc.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+
     def fake(path):
         doc_analyzer._MISSING["pdfplumber"] = "python -m pip install pdfplumber"
         return None
 
     monkeypatch.setattr(doc_analyzer, "read_file", fake)
     monkeypatch.setattr(doc_analyzer, "_MISSING", {})
-    r = analyze.analyze_contract(
-        {"action": "analyze_contract", "path": str(SAMPLE_TXT)}, _policy()
-    )
+    policy = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    r = analyze.analyze_contract({"action": "analyze_contract", "path": str(pdf)}, policy)
     assert r.ok is False and r.error.code == DEPENDENCY_MISSING
     assert "pip install pdfplumber" in (r.error.hint or "")
 
@@ -98,6 +100,7 @@ def test_data_returns_core_result(monkeypatch):
         {"action": "analyze_data", "path": str(SAMPLE_CSV)}, _policy()
     )
     assert r.ok is True and r.data == expected
+    assert r.meta["untrusted"] is True
 
 
 def test_data_core_error_is_mapped(monkeypatch):

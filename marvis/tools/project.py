@@ -50,7 +50,7 @@ def project_scan(args: dict, policy: Policy) -> ToolResult:
         result = project_scanner.scan_project(str(root), max_depth)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return ok(result)
+    return ok(result, untrusted=True)
 
 
 def project_readme(args: dict, policy: Policy) -> ToolResult:
@@ -74,4 +74,4 @@ def project_deps(args: dict, policy: Policy) -> ToolResult:
         deps = project_scanner.parse_dependencies(str(root))
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return ok(deps)
+    return ok(deps, untrusted=True)

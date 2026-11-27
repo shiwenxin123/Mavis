@@ -48,16 +48,21 @@ def test_read_missing_path_is_invalid():
     assert "path" in (r.error.message or "")
 
 
-def test_read_missing_dependency(monkeypatch):
+def test_read_missing_dependency_is_reported_on_every_call(tmp_path, monkeypatch):
+    pdf = tmp_path / "doc.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+
     def fake(path):
         doc_analyzer._MISSING["pdfplumber"] = "python -m pip install pdfplumber"
         return None
 
     monkeypatch.setattr(doc_analyzer, "read_file", fake)
     monkeypatch.setattr(doc_analyzer, "_MISSING", {})
-    r = read({"action": "file", "path": str(SAMPLE)}, _policy())
-    assert r.ok is False and r.error.code == DEPENDENCY_MISSING
-    assert "pip install pdfplumber" in (r.error.hint or "")
+    policy = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    for _ in range(2):
+        r = read({"action": "file", "path": str(pdf)}, policy)
+        assert r.ok is False and r.error.code == DEPENDENCY_MISSING
+        assert "pip install pdfplumber" in (r.error.hint or "")
 
 
 def test_read_empty_file_with_stale_missing_is_internal(tmp_path, monkeypatch):

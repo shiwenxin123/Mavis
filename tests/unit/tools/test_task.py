@@ -5,6 +5,7 @@
 """
 
 import json
+import sys
 
 import pytest
 
@@ -573,3 +574,29 @@ def test_registry_requires_name(monkeypatch, tmp_path, action):
     )
     assert result.ok is False
     assert result.error.code == INVALID_ARGUMENT
+
+
+# --- core run output decoding --------------------------------------------
+
+
+def test_run_task_decodes_undecodable_output_without_raising(monkeypatch, tmp_path):
+    tasks_dir = tmp_path / "tasks"
+    tasks_dir.mkdir()
+    helper = tmp_path / "emit_invalid_utf8.py"
+    helper.write_bytes(b"import sys; sys.stdout.buffer.write(bytes([0xd6, 0xd0]))")
+    record = {
+        "name": "bad-bytes",
+        "type": "script",
+        "command": f'"{sys.executable}" "{helper}"',
+        "run_count": 0,
+    }
+    (tasks_dir / "bad-bytes.json").write_text(
+        json.dumps(record, ensure_ascii=False), encoding="utf-8"
+    )
+    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tasks_dir))
+
+    result = task_scheduler.run_task("bad-bytes")
+
+    assert result["status"] == "success"
+    assert isinstance(result["output"], str)
+    assert "�" in result["output"]

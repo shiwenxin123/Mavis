@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Optional
 from urllib.parse import urlparse
 
-from marvis.utils.shell import run_powershell_env
+from marvis.utils.shell import run, run_powershell_env
 
 
 TASK_DIR = os.path.join(os.path.expanduser("~"), ".marvis", "tasks")
@@ -241,13 +241,10 @@ def run_task(name: str) -> dict:
     try:
         task_type = task["type"]
         if task_type == "script" and task.get("command"):
-            proc = subprocess.run(
-                task["command"], shell=True, capture_output=True, text=True,
-                encoding="utf-8", timeout=60,
-            )
-            result["status"] = "success" if proc.returncode == 0 else "failed"
-            result["output"] = proc.stdout[:500]
-            result["error"] = proc.stderr[:200] if proc.stderr else None
+            stdout, stderr, returncode = run(task["command"], shell=True, timeout=60)
+            result["status"] = "success" if returncode == 0 else "failed"
+            result["output"] = stdout[:500]
+            result["error"] = stderr[:200] if stderr else None
 
         elif task_type == "url-ping" and task.get("url"):
             resp = subprocess.run(

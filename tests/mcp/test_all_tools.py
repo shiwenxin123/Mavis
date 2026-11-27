@@ -107,7 +107,10 @@ def _expected_ok(name: str) -> bool | None:
 
 
 def _snapshot(path: Path) -> tuple[str, ...] | None:
-    return tuple(sorted(entry.name for entry in path.iterdir())) if path.is_dir() else None
+    """递归记录目录内的相对路径（文件与目录），目录不存在时返回 ``None``。"""
+    if not path.is_dir():
+        return None
+    return tuple(sorted(str(entry.relative_to(path)) for entry in path.rglob("*")))
 
 
 @pytest.fixture
@@ -224,7 +227,8 @@ async def test_safe_action_returns_payload(name, action, tmp_path, monkeypatch, 
     assert _snapshot(real_store) == before, "测试不应写入真实用户目录"
 
     tasks_dir, workflows_dir = isolated_stores
-    if name == "marvis_task":
+    # task_list 仅 Windows 会进入处理器，其它平台在策略层就被拒绝，目录不会创建。
+    if name == "marvis_task" and sys.platform == "win32":
         assert tasks_dir.is_dir()
     if name == "marvis_workflow":
         assert workflows_dir.is_dir()

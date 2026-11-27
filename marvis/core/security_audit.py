@@ -14,26 +14,14 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from typing import Optional
+
+from marvis.utils.shell import run_powershell
 
 
 def _run_ps(script: str, timeout: int = 30) -> tuple:
-    """运行 PowerShell 脚本"""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".ps1", encoding="utf-8-sig", delete=False) as f:
-        f.write(script)
-        tmp = f.name
-    try:
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tmp],
-            capture_output=True, text=True, encoding="utf-8", timeout=timeout,
-        )
-        return result.stdout.strip(), result.stderr.strip(), result.returncode
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+    """运行 PowerShell 脚本（统一走 UTF-8 安全的 shell runner）。"""
+    return run_powershell(script, timeout=timeout)
 
 
 SENSITIVE_PATTERNS = [

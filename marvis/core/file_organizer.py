@@ -139,7 +139,7 @@ def find_temp_files(files: list[dict]) -> list[dict]:
 
 
 def find_empty_dirs(root: str) -> ScanList:
-    """查找空目录；逃出根目录的链接不会被遍历，也不会让父目录显得非空。"""
+    """查找空目录；逃出根目录的链接不会被遍历，含此类链接的目录不算空目录。"""
     scan = RootScan(root)
     empty = ScanList()
     for dirpath, dirnames, filenames in os.walk(root):

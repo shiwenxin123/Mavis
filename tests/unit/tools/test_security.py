@@ -1,0 +1,88 @@
+"""``marvis_security`` 处理器测试：敏感文件扫描、递归脱敏与平台门控。"""
+
+import platform
+
+import pytest
+
+from marvis.contracts import UNSUPPORTED_PLATFORM
+from marvis.policy import Policy
+from marvis.tools import security
+
+
+def _policy(root, *, platform_name=None):
+    policy = Policy(
+        cwd=root,
+        allowed_roots=(root,),
+        write_roots=(root,),
+        allow_write=True,
+        allow_exec=False,
+        allow_network=True,
+    )
+    if platform_name is not None:
+        policy.platform = platform_name
+    return policy
+
+
+def test_sensitive_files_finds_entries(tmp_path):
+    (tmp_path / "id_rsa").write_text("", encoding="utf-8")
+    secret = "abcdefghijklmnop"
+    (tmp_path / "config.env").write_text(f"API_KEY={secret}\n", encoding="utf-8")
+
+    result = security.sensitive_files(
+        {"action": "sensitive_files", "root": str(tmp_path)},
+        _policy(tmp_path),
+    )
+    assert result.ok is True
+    assert result.meta["untrusted"] is True
+    assert result.data["count"] >= 1
+    assert secret not in repr(result.data)
+
+
+def test_sensitive_files_output_is_redacted(monkeypatch, tmp_path):
+    secret = "abcdefghijklmnop"
+    monkeypatch.setattr(
+        security.security_audit,
+        "check_sensitive_files",
+        lambda root: [{"detail": f"token={secret}"}],
+    )
+    result = security.sensitive_files(
+        {"action": "sensitive_files", "root": str(tmp_path)},
+        _policy(tmp_path),
+    )
+    assert result.ok is True
+    assert secret not in repr(result.data)
+    assert secret[4:12] not in repr(result.data)
+
+
+@pytest.mark.skipif(platform.system() == "Windows", reason="仅在非 Windows 验证跨平台子集")
+def test_full_off_windows_does_not_crash(tmp_path):
+    (tmp_path / "id_rsa").write_text("", encoding="utf-8")
+    result = security.full(
+        {"action": "full", "root": str(tmp_path)},
+        _policy(tmp_path),
+    )
+    assert result.ok is True
+    assert set(result.data) == {"sensitive_files", "open_ports"}
+
+
+@pytest.mark.skipif(platform.system() != "Windows", reason="full_audit 仅 Windows")
+def test_full_on_windows_redacts(monkeypatch, tmp_path):
+    secret = "abcdefghijklmnop"
+    monkeypatch.setattr(
+        security.security_audit,
+        "full_audit",
+        lambda root: {"firewall": {"note": f"token={secret}"}},
+    )
+    result = security.full(
+        {"action": "full", "root": str(tmp_path)},
+        _policy(tmp_path),
+    )
+    assert result.ok is True
+    assert secret not in repr(result.data)
+
+
+@pytest.mark.parametrize("handler", [security.users, security.firewall])
+def test_windows_only_action_rejects_other_platforms(tmp_path, handler):
+    result = handler({"action": "users"}, _policy(tmp_path, platform_name="linux"))
+    assert result.ok is False
+    assert result.error.code == UNSUPPORTED_PLATFORM

@@ -10,14 +10,18 @@ Linux/macOS: 使用原生命令查询。
 import json
 from typing import Optional
 
-from marvis.utils.shell import run_powershell, IS_WINDOWS, run
+from marvis.utils.shell import run_powershell_env, IS_WINDOWS, run
 
 
-def _ps(script: str, timeout: int = 30) -> dict:
-    """运行 PowerShell 脚本并返回解析后的 JSON"""
+def _ps(
+    script: str,
+    timeout: int = 30,
+    env_params: Optional[dict[str, str]] = None,
+) -> dict:
+    """运行 PowerShell 脚本并返回解析后的 JSON；用户值只通过环境变量传入。"""
     if not IS_WINDOWS:
         return {"error": "此功能仅支持 Windows"}
-    stdout, stderr, rc = run_powershell(script, timeout)
+    stdout, stderr, rc = run_powershell_env(script, env_params or {}, timeout)
     if rc != 0 and not stdout:
         return {"error": stderr or "PowerShell 执行失败"}
     try:
@@ -98,35 +102,77 @@ def _linux_net_info() -> list:
     return [{"interface": l.split()[1], "ip": l.split()[0]} for l in stdout.split("\n") if l.strip()]
 
 
-def process_list(sort_by: str = "cpu", limit: int = 20) -> list:
-    """获取进程列表"""
-    if not IS_WINDOWS:
-        stdout, _, _ = run(f"ps aux --sort=-%{'cpu' if sort_by == 'cpu' else 'mem'} | head -{limit}")
-        return [{"raw": l} for l in stdout.split("\n") if l.strip()]
-    return _ps(f"""
-Get-Process | Sort-Object -Property {sort_by} -Descending | Select-Object -First {limit} |
+_PROCESS_SORT_SCRIPTS = {
+    "cpu": r"""
+Get-Process | Sort-Object -Property CPU -Descending | Select-Object -First {limit} |
     ForEach-Object {{
         @{{ Name=$_.Name; PID=$_.Id; CPU=[math]::Round($_.CPU,1); Memory_MB=[math]::Round($_.WorkingSet64/1MB,1) }}
     }} | ConvertTo-Json
-""")
+""",
+    "memory": r"""
+Get-Process | Sort-Object -Property WorkingSet64 -Descending | Select-Object -First {limit} |
+    ForEach-Object {{
+        @{{ Name=$_.Name; PID=$_.Id; CPU=[math]::Round($_.CPU,1); Memory_MB=[math]::Round($_.WorkingSet64/1MB,1) }}
+    }} | ConvertTo-Json
+""",
+    "name": r"""
+Get-Process | Sort-Object -Property Name | Select-Object -First {limit} |
+    ForEach-Object {{
+        @{{ Name=$_.Name; PID=$_.Id; CPU=[math]::Round($_.CPU,1); Memory_MB=[math]::Round($_.WorkingSet64/1MB,1) }}
+    }} | ConvertTo-Json
+""",
+}
+
+_PROCESS_SORT_KEYS = {"cpu": "-%cpu", "memory": "-%mem", "name": "comm"}
+
+
+def process_list(sort_by: str = "cpu", limit: int = 20) -> list:
+    """获取进程列表；``sort_by`` 只接受白名单值并映射到固定脚本。"""
+    if sort_by not in _PROCESS_SORT_SCRIPTS:
+        sort_by = "cpu"
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 20
+    limit = max(1, min(limit, 1000))
+
+    if not IS_WINDOWS:
+        stdout, _, _ = run(
+            ["ps", "aux", f"--sort={_PROCESS_SORT_KEYS[sort_by]}"], shell=False
+        )
+        return [{"raw": line} for line in stdout.splitlines()[:limit] if line.strip()]
+    return _ps(_PROCESS_SORT_SCRIPTS[sort_by].format(limit=limit))
+
+
+_SERVICE_SCRIPT = r"""
+$items = Get-Service
+$filter = $env:MARVIS_SERVICE_FILTER
+if ($filter) {
+    $items = $items | Where-Object { $_.Name -like "*$filter*" -or $_.DisplayName -like "*$filter*" }
+}
+$status = $env:MARVIS_SERVICE_STATUS
+if ($status) {
+    $items = $items | Where-Object { $_.Status -eq $status }
+}
+$items | Select-Object Name, DisplayName, Status | ConvertTo-Json
+"""
 
 
 def service_list(filter_name: Optional[str] = None, status: Optional[str] = None) -> list:
-    """获取服务列表"""
+    """获取服务列表；过滤值通过环境变量传入固定脚本，不做字符串拼接。"""
     if not IS_WINDOWS:
-        cmd = "systemctl list-units --type=service --no-pager"
+        command = ["systemctl", "list-units", "--type=service", "--no-pager"]
         if status:
-            cmd += f" --state={status.lower()}"
-        stdout, _, _ = run(cmd)
-        return [{"raw": l} for l in stdout.split("\n") if l.strip()]
+            command.append(f"--state={status}")
+        stdout, _, _ = run(command, shell=False)
+        return [{"raw": line} for line in stdout.splitlines() if line.strip()]
 
-    cmd = "Get-Service"
+    env_params: dict[str, str] = {}
     if filter_name:
-        cmd += f" | Where-Object {{ $_.Name -like '*{filter_name}*' -or $_.DisplayName -like '*{filter_name}*' }}"
+        env_params["MARVIS_SERVICE_FILTER"] = str(filter_name)
     if status:
-        cmd += f" | Where-Object {{ $_.Status -eq '{status}' }}"
-    cmd += " | Select-Object Name, DisplayName, Status | ConvertTo-Json"
-    return _ps(cmd)
+        env_params["MARVIS_SERVICE_STATUS"] = str(status)
+    return _ps(_SERVICE_SCRIPT, env_params=env_params)
 
 
 def disk_usage() -> list:
@@ -152,35 +198,55 @@ Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
 """)
 
 
+_PORT_SCRIPT = r"""
+$tcp = Test-NetConnection -ComputerName $env:MARVIS_HOST -Port ([int]$env:MARVIS_PORT) -WarningAction SilentlyContinue
+@{ Host=$env:MARVIS_HOST; Port=[int]$env:MARVIS_PORT; IsOpen=$tcp.TcpTestSucceeded } | ConvertTo-Json
+"""
+
+
 def port_check(port: int, host: str = "127.0.0.1") -> dict:
-    """检查端口是否开放"""
+    """检查端口是否开放；端口校验范围，host 通过环境变量传入。"""
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        return {"error": f"端口必须是 1..65535 的整数: {port!r}"}
+    if not isinstance(host, str) or not host.strip() or len(host) > 255 or "\x00" in host:
+        return {"error": "host 必须是非空且不超过 255 个字符的字符串"}
     if IS_WINDOWS:
-        return _ps(f"""
-$tcp = Test-NetConnection -ComputerName {host} -Port {port} -WarningAction SilentlyContinue
-@{{ Host='{host}'; Port={port}; IsOpen=$tcp.TcpTestSucceeded }} | ConvertTo-Json
-""")
-    else:
-        import socket
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(3)
-        try:
-            s.connect((host, port))
-            return {"Host": host, "Port": port, "IsOpen": True}
-        except Exception:
-            return {"Host": host, "Port": port, "IsOpen": False}
-        finally:
-            s.close()
+        return _ps(
+            _PORT_SCRIPT,
+            env_params={"MARVIS_HOST": host, "MARVIS_PORT": str(port)},
+        )
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(3)
+    try:
+        s.connect((host, port))
+        return {"Host": host, "Port": port, "IsOpen": True}
+    except Exception:
+        return {"Host": host, "Port": port, "IsOpen": False}
+    finally:
+        s.close()
+
+
+_FIREWALL_QUERY = "Get-NetFirewallRule | Where-Object { $_.Enabled -eq 'True' }"
+_FIREWALL_DIRECTIONS = {"inbound": "Inbound", "outbound": "Outbound"}
 
 
 def firewall_rules(direction: Optional[str] = None) -> list:
-    """获取防火墙规则"""
+    """获取防火墙规则；``direction`` 只接受 inbound/outbound，映射到固定脚本。"""
     if not IS_WINDOWS:
         return [{"error": "防火墙查询仅支持 Windows"}]
-    cmd = "Get-NetFirewallRule | Where-Object { $_.Enabled -eq 'True' }"
-    if direction:
-        cmd += f" | Where-Object {{ $_.Direction -eq '{direction}' }}"
-    cmd += " | Select-Object DisplayName, Direction, Action, Profile | ConvertTo-Json"
-    return _ps(cmd)
+    if direction is None:
+        script = _FIREWALL_QUERY
+    else:
+        normalized = str(direction).lower()
+        if normalized not in _FIREWALL_DIRECTIONS:
+            return [{"error": f"不支持的 direction: {direction!r}"}]
+        script = (
+            f"{_FIREWALL_QUERY} | Where-Object "
+            f"{{ $_.Direction -eq '{_FIREWALL_DIRECTIONS[normalized]}' }}"
+        )
+    script += " | Select-Object DisplayName, Direction, Action, Profile | ConvertTo-Json"
+    return _ps(script)
 
 
 def system_clean() -> list:
@@ -222,14 +288,14 @@ def net_repair() -> list:
 
     steps = []
     for cmd, name in [
-        ("ipconfig /flushdns", "刷新DNS缓存"),
-        ("ipconfig /release", "释放IP地址"),
-        ("ipconfig /renew", "重新获取IP"),
-        ("netsh winsock reset", "重置Winsock"),
-        ("netsh int ip reset", "重置IP配置"),
-        ("ipconfig /registerdns", "重新注册DNS"),
+        (["ipconfig", "/flushdns"], "刷新DNS缓存"),
+        (["ipconfig", "/release"], "释放IP地址"),
+        (["ipconfig", "/renew"], "重新获取IP"),
+        (["netsh", "winsock", "reset"], "重置Winsock"),
+        (["netsh", "int", "ip", "reset"], "重置IP配置"),
+        (["ipconfig", "/registerdns"], "重新注册DNS"),
     ]:
-        stdout, stderr, rc = run(cmd, shell=True, timeout=30)
+        stdout, stderr, rc = run(cmd, shell=False, timeout=30)
         steps.append({"step": name, "success": rc == 0, "output": stdout or stderr})
     return steps
 

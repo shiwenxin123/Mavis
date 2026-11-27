@@ -88,7 +88,7 @@ def test_handler_exception_maps_to_internal(monkeypatch):
     def boom(args, policy):
         raise RuntimeError("boom")
 
-    reg._handlers["search"] = boom
+    reg._handlers["marvis.tools.search:search"] = boom
     r = reg.call("marvis_search", {"action": "search", "root": "."})
     assert r.ok is False and r.error.code == INTERNAL
     assert "boom" in r.error.message
@@ -103,12 +103,45 @@ def test_injected_handler_overrides_lazy_import():
         seen["policy"] = policy
         return ok({"hit": True})
 
-    reg._handlers["search"] = fake
+    reg._handlers["marvis.tools.search:search"] = fake
     policy = Policy.from_env()
     r = reg.call("marvis_search", {"action": "search", "root": "."}, policy)
     assert r.ok is True and r.data == {"hit": True}
     assert seen["args"]["root"] == "."
     assert seen["policy"] is policy
+
+
+def test_shared_action_id_resolves_each_groups_handler(monkeypatch):
+    calls = []
+
+    def fake_resolve(dotted):
+        def handler(args, policy):
+            calls.append(dotted)
+            return ok({"handler": dotted})
+
+        return handler
+
+    monkeypatch.setattr("marvis.tools.registry._resolve_handler", fake_resolve)
+    first = _group([_spec("dup")], group="first", mcp_name="marvis_first")
+    second_action = ActionSpec(
+        id="dup",
+        title="Dup",
+        summary="dup",
+        risk="read",
+        platforms=("windows", "linux", "darwin"),
+        handler="marvis.tools.search:search",
+        input_schema=_spec("dup").input_schema,
+    )
+    second = _group([second_action], group="second", mcp_name="marvis_second")
+
+    registry = ToolRegistry([first, second])
+    policy = Policy.from_env()
+    r1 = registry.call("marvis_first", {"action": "dup"}, policy)
+    r2 = registry.call("marvis_second", {"action": "dup"}, policy)
+
+    assert r1.ok is True and r1.data == {"handler": "marvis.tools.help:help"}
+    assert r2.ok is True and r2.data == {"handler": "marvis.tools.search:search"}
+    assert calls == ["marvis.tools.help:help", "marvis.tools.search:search"]
 
 
 def test_handler_policy_error_maps_to_structured_error():
@@ -117,7 +150,7 @@ def test_handler_policy_error_maps_to_structured_error():
     def deny(args, policy):
         raise PolicyError(POLICY_DENIED, "not allowed", hint="use a safe path")
 
-    reg._handlers["search"] = deny
+    reg._handlers["marvis.tools.search:search"] = deny
     r = reg.call("marvis_search", {"action": "search", "root": "."})
     assert r.ok is False
     assert r.error.code == POLICY_DENIED
@@ -127,7 +160,7 @@ def test_handler_policy_error_maps_to_structured_error():
 
 def test_handler_non_tool_result_is_internal():
     reg = ToolRegistry.load()
-    reg._handlers["search"] = lambda args, policy: {"ok": True}
+    reg._handlers["marvis.tools.search:search"] = lambda args, policy: {"ok": True}
     r = reg.call("marvis_search", {"action": "search", "root": "."})
     assert r.ok is False and r.error.code == INTERNAL
 
@@ -135,7 +168,7 @@ def test_handler_non_tool_result_is_internal():
 def test_platform_refusal_precedes_handler():
     reg = ToolRegistry.load()
     called = []
-    reg._handlers["search"] = lambda args, policy: called.append(True)
+    reg._handlers["marvis.tools.search:search"] = lambda args, policy: called.append(True)
     policy = Policy.from_env()
     policy.platform = "plan9"
     r = reg.call("marvis_search", {"action": "search", "root": "."}, policy)

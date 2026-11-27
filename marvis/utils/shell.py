@@ -76,6 +76,58 @@ def run_powershell(script: str, timeout: int = 30) -> Tuple[str, str, int]:
         return "", "PowerShell 不可用（非 Windows 平台需安装 pwsh）", -1
 
 
+def run_powershell_env(
+    script: str,
+    env_params: dict[str, str],
+    timeout: int = 30,
+) -> Tuple[str, str, int]:
+    """在带有额外环境变量的子进程中运行 PowerShell 脚本。
+
+    用户输入只写入子进程环境变量，脚本用 ``$env:NAME`` 读取，绝不拼接进脚本文本。
+    Windows 走临时 ``.ps1``；非 Windows 尝试 ``pwsh -Command``。临时文件总会删除。
+    """
+    env = {**os.environ, **env_params}
+    try:
+        if IS_WINDOWS:
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".ps1", encoding="utf-8-sig", delete=False
+            ) as f:
+                f.write(script)
+                tmp_path = f.name
+            try:
+                result = subprocess.run(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tmp_path],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=timeout,
+                    env=env,
+                )
+                return result.stdout.strip(), result.stderr.strip(), result.returncode
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+        pwsh = _find_pwsh()
+        if not pwsh:
+            return "", "PowerShell 不可用（非 Windows 平台需安装 pwsh）", -1
+        result = subprocess.run(
+            [pwsh, "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=timeout,
+            env=env,
+        )
+        return result.stdout.strip(), result.stderr.strip(), result.returncode
+    except subprocess.TimeoutExpired:
+        return "", "命令超时", -1
+    except Exception as e:
+        return "", str(e), -1
+
+
 def _find_pwsh() -> Optional[str]:
     """查找 pwsh 路径"""
     for candidate in ["pwsh", "/usr/local/bin/pwsh", "/opt/microsoft/powershell/7/pwsh"]:

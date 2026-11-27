@@ -184,7 +184,7 @@ class ToolRegistry:
         self._actions: dict[tuple[str, str], ActionSpec] = {
             (g.mcp_name, action.id): action for g in self.groups for action in g.actions
         }
-        # 键是 action id（清单保证全局唯一）；测试或宿主可注入覆盖，优先于懒加载。
+        # 键是 handler 的 ``module:function`` 引用；不同组共享 action id 时不会互相覆盖。
         self._handlers: dict[str, Handler] = {}
 
     @classmethod
@@ -264,10 +264,10 @@ class ToolRegistry:
                 hint=problems[0],
             )
 
-        handler = self._handlers.get(action.id)
+        handler = self._handlers.get(action.handler)
         if handler is None:
             handler = _resolve_handler(action.handler)
-            self._handlers[action.id] = handler
+            self._handlers[action.handler] = handler
 
         result = handler(arguments, policy)
         if not isinstance(result, ToolResult):

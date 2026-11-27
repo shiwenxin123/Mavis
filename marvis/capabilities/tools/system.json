@@ -1,0 +1,346 @@
+{
+  "version": 3,
+  "groups": [
+    {
+      "group": "system",
+      "mcp_name": "marvis_system",
+      "title": "系统管理",
+      "summary": "查询系统信息、网络、进程、服务、磁盘、端口与启动项，扫描可清理文件并预览网络修复",
+      "actions": [
+        {
+          "id": "info",
+          "title": "系统信息",
+          "summary": "返回操作系统、CPU、内存、GPU 与磁盘信息",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.system:info",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "info",
+                "description": "动作名"
+              }
+            }
+          }
+        },
+        {
+          "id": "network",
+          "title": "网络接口",
+          "summary": "返回网络接口、IP、网关与 DNS 信息",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.system:network",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "network",
+                "description": "动作名"
+              }
+            }
+          }
+        },
+        {
+          "id": "processes",
+          "title": "进程列表",
+          "summary": "按 CPU、内存或名称排序返回进程列表",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.system:processes",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "processes",
+                "description": "动作名"
+              },
+              "sort_by": {
+                "type": "string",
+                "description": "排序字段",
+                "enum": ["cpu", "memory", "name"],
+                "default": "cpu"
+              },
+              "limit": {
+                "type": "integer",
+                "description": "返回进程数量上限",
+                "default": 20,
+                "minimum": 1,
+                "maximum": 500
+              }
+            }
+          }
+        },
+        {
+          "id": "services",
+          "title": "服务列表",
+          "summary": "返回 Windows 服务及其状态",
+          "risk": "read",
+          "platforms": ["windows"],
+          "handler": "marvis.tools.system:services",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "services",
+                "description": "动作名"
+              },
+              "filter_name": {
+                "type": "string",
+                "description": "按服务名或显示名过滤，省略表示全部"
+              },
+              "status": {
+                "type": "string",
+                "description": "按服务状态过滤，如 Running 或 Stopped"
+              }
+            }
+          }
+        },
+        {
+          "id": "disks",
+          "title": "磁盘使用",
+          "summary": "返回各磁盘的总量、已用、可用与使用率",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.system:disks",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "disks",
+                "description": "动作名"
+              }
+            }
+          }
+        },
+        {
+          "id": "ports",
+          "title": "端口探测",
+          "summary": "检查指定主机与端口是否可连接",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.system:ports",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "port"],
+            "properties": {
+              "action": {
+                "const": "ports",
+                "description": "动作名"
+              },
+              "port": {
+                "type": "integer",
+                "description": "要探测的 TCP 端口",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "host": {
+                "type": "string",
+                "description": "目标主机，默认本机回环地址",
+                "default": "127.0.0.1"
+              }
+            }
+          }
+        },
+        {
+          "id": "startup",
+          "title": "启动项",
+          "summary": "返回 Windows 开机启动项",
+          "risk": "read",
+          "platforms": ["windows"],
+          "handler": "marvis.tools.system:startup",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "startup",
+                "description": "动作名"
+              }
+            }
+          }
+        },
+        {
+          "id": "env",
+          "title": "环境变量",
+          "summary": "返回环境变量，敏感值已脱敏",
+          "risk": "read",
+          "platforms": ["windows"],
+          "handler": "marvis.tools.system:env",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "env",
+                "description": "动作名"
+              },
+              "scope": {
+                "type": "string",
+                "description": "环境变量范围",
+                "enum": ["user", "system"],
+                "default": "user"
+              }
+            }
+          }
+        },
+        {
+          "id": "clean",
+          "title": "清理扫描",
+          "summary": "扫描临时文件、缩略图缓存与更新缓存，只报告不删除",
+          "risk": "read",
+          "platforms": ["windows"],
+          "handler": "marvis.tools.system:clean",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "clean",
+                "description": "动作名"
+              }
+            }
+          }
+        },
+        {
+          "id": "repair",
+          "title": "网络修复",
+          "summary": "预览或执行刷新 DNS、重置 Winsock 与重置 IP 配置",
+          "risk": "destructive",
+          "platforms": ["windows"],
+          "handler": "marvis.tools.system:repair",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "repair",
+                "description": "动作名"
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "为 true 时仅返回修复计划与确认令牌",
+                "default": true
+              },
+              "confirm_token": {
+                "type": "string",
+                "description": "执行时必填，取自同一 dry-run 返回的 confirm_token"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "group": "security",
+      "mcp_name": "marvis_security",
+      "title": "安全巡检",
+      "summary": "扫描敏感文件、监听端口、用户账户与防火墙状态，输出统一脱敏",
+      "actions": [
+        {
+          "id": "full",
+          "title": "完整巡检",
+          "summary": "汇总敏感文件与监听端口，Windows 上额外检查账户、防火墙与系统更新",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.security:full",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "full",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "敏感文件扫描根目录，省略表示当前工作目录"
+              }
+            }
+          }
+        },
+        {
+          "id": "sensitive_files",
+          "title": "敏感文件",
+          "summary": "扫描目录中的敏感文件名与明文凭据",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.security:sensitive_files",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "sensitive_files",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "扫描根目录，省略表示当前工作目录"
+              }
+            }
+          }
+        },
+        {
+          "id": "open_ports",
+          "title": "监听端口",
+          "summary": "列出本机监听端口并评估风险",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.security:open_ports",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "open_ports",
+                "description": "动作名"
+              }
+            }
+          }
+        },
+        {
+          "id": "users",
+          "title": "用户账户",
+          "summary": "检查本地用户账户的风险项",
+          "risk": "read",
+          "platforms": ["windows"],
+          "handler": "marvis.tools.security:users",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "users",
+                "description": "动作名"
+              }
+            }
+          }
+        },
+        {
+          "id": "firewall",
+          "title": "防火墙状态",
+          "summary": "返回各网络配置文件的防火墙启用状态",
+          "risk": "read",
+          "platforms": ["windows"],
+          "handler": "marvis.tools.security:firewall",
+          "input_schema": {
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+              "action": {
+                "const": "firewall",
+                "description": "动作名"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

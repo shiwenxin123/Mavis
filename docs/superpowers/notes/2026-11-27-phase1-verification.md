@@ -2,7 +2,8 @@
 
 - **日期**：2026-11-27
 - **分支**：`worktree-v3-capability-platform`
-- **HEAD**：`f8f8b1850eae7bd1e7b04865156b9b1e5eed2681`
+- **验收基线 HEAD**：`f8f8b1850eae7bd1e7b04865156b9b1e5eed2681`（提交本记录前的基线）
+- **验证记录提交**：`b7ad90f811f8bf4df5ca4010113eb3ed5311679d`（`docs: record phase 1 verification`）；后续文档修订提交见 `git log -- docs/superpowers/notes/2026-11-27-phase1-verification.md`
 - **版本**：`marvis.__version__ == "3.0.0"`
 - **环境**：Windows 11 / Python 3.12 / `mcp` 1.30.0
 
@@ -65,7 +66,8 @@ SMOKE OK
 | `python -m pytest tests/security -q` | `35 passed, 1 skipped` | 默认安全回归全绿 |
 
 唯一的 opt-in 测试为 `MARVIS_LIVE_PS=1`：默认跳过，仅在显式开启时调用真实 PowerShell
-解码路径。因此默认运行结果恒为 35 passed / 1 skipped。
+解码路径。本机默认运行结果为 35 passed / 1 skipped；此外 `tests/security/test_paths.py`
+在无法创建目录链接的平台上会额外跳过，因此其他环境可能看到更多 skipped。
 
 ## 4. 未完成项（属于第二/三阶段）
 

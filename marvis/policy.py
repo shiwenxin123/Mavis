@@ -187,6 +187,12 @@ class Policy:
                 "path must be a non-empty string",
                 hint="pass a non-empty filesystem path",
             )
+        if "\x00" in path:
+            raise PolicyError(
+                INVALID_ARGUMENT,
+                "path contains a NUL byte",
+                hint="remove NUL bytes from the path",
+            )
         # 前导空白会让 resolve() 把 ``\\?\`` / ``\\.\`` 规范化成另一条路径，故先剥空白再判断。
         if _UNC_OR_DEVICE_PREFIX.match(path.lstrip()):
             raise PolicyError(
@@ -196,7 +202,7 @@ class Policy:
             )
         try:
             target = Path(path).expanduser().resolve()
-        except (OSError, RuntimeError) as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
             raise PolicyError(
                 INVALID_ARGUMENT,
                 "path could not be resolved",

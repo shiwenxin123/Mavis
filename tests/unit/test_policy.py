@@ -1,6 +1,7 @@
 """策略层测试：路径边界、平台、执行门控与确认令牌。"""
 
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -9,6 +10,20 @@ import pytest
 
 import marvis.policy as policy_module
 from marvis.policy import TOKEN_TTL_SECONDS, Policy, PolicyError
+
+
+def _make_directory_link(link: Path, target: Path) -> None:
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                check=True,
+                capture_output=True,
+            )
+        else:
+            link.symlink_to(target, target_is_directory=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        pytest.skip(f"cannot create a directory link on this platform: {exc}")
 
 
 def test_rejects_traversal_outside_roots(tmp_path):
@@ -267,3 +282,31 @@ def test_posix_system_directory_write_denied(tmp_path):
         p.resolve_path("/etc/passwd", for_write=True)
     assert e.value.code == "POLICY_DENIED"
     assert "system" in e.value.hint.lower()
+
+
+def test_nul_byte_path_rejected(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path("a\x00b")
+    assert e.value.code == "INVALID_ARGUMENT"
+    assert e.value.hint
+
+
+def test_link_escaping_allowed_root_is_rejected(tmp_path):
+    allowed_root = tmp_path / "allowed"
+    outside = tmp_path / "outside"
+    allowed_root.mkdir()
+    outside.mkdir()
+    link = allowed_root / "escape"
+    _make_directory_link(link, outside)
+    p = Policy.from_env(
+        cwd=str(allowed_root), allowed_roots=(allowed_root,), write_roots=(allowed_root,)
+    )
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path(str(link))
+    assert e.value.code == "POLICY_DENIED"
+    assert e.value.hint
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path(str(link), for_write=True)
+    assert e.value.code == "POLICY_DENIED"
+    assert e.value.hint

@@ -1,6 +1,6 @@
-"""轻量冒烟：服务器必须从能力清单暴露 ``marvis_*`` 工具。
+"""最小连通性检查：服务器能在内存会话中完成握手并列出工具。
 
-精确的 14 工具集合与注解断言在 ``test_all_tools.py``，这里只做最小连通性检查。
+精确的 14 工具集合、schema 与注解断言都在 ``test_all_tools.py``。
 """
 
 import pytest
@@ -10,11 +10,8 @@ from marvis.mcp.server import create_server
 
 
 @pytest.mark.anyio
-async def test_server_lists_manifest_tools():
+async def test_server_handshake_lists_tools():
     server = create_server()
     async with create_connected_server_and_client_session(server) as client:
         result = await client.list_tools()
-    names = {tool.name for tool in result.tools}
-    assert names
-    assert all(name.startswith("marvis_") for name in names)
-    assert "marvis_search" in names
+    assert result.tools

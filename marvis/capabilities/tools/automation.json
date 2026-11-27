@@ -120,7 +120,7 @@
         {
           "id": "task_run",
           "title": "执行任务",
-          "summary": "预览并执行指定定时任务中保存的命令",
+          "summary": "预览并执行指定定时任务中保存的命令；命令执行失败（非零退出码）时工具调用仍返回 ok: true，调用方必须读取 data.status 判断实际结果。",
           "risk": "exec",
           "platforms": ["windows"],
           "handler": "marvis.tools.task:run_task_action",
@@ -208,7 +208,7 @@
         {
           "id": "workflow_run",
           "title": "执行工作流",
-          "summary": "预览并执行工作流，用模板参数替换 {{param}} 占位符",
+          "summary": "预览并执行工作流，用模板参数替换 {{param}} 占位符；步骤执行失败时工具调用仍返回 ok: true，调用方必须读取 data.status 判断实际结果。",
           "risk": "exec",
           "platforms": ["windows", "linux", "darwin"],
           "handler": "marvis.tools.workflow:run_action",

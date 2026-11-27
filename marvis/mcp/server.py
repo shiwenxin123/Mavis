@@ -44,7 +44,8 @@ def create_server(registry: ToolRegistry | None = None) -> Server:
             for definition in registry.mcp_tools()
         ]
 
-    @server.call_tool()
+    # 参数校验统一交给 registry.call，确保拒绝也走 {"ok": false, ...} 信封。
+    @server.call_tool(validate_input=False)
     async def handle_call_tool(name: str, arguments: dict | None):
         """执行工具调用；结构化内容经 JSON 往返，保证只含 JSON 原生类型。"""
         result = registry.call(name, arguments or {})

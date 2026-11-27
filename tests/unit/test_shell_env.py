@@ -1,10 +1,12 @@
 """``run_powershell_env`` 测试：参数通过环境变量传入，不执行注入载荷。"""
 
 import platform
+from types import SimpleNamespace
 
 import pytest
 
-from marvis.utils.shell import run_powershell_env
+from marvis.utils import shell
+from marvis.utils.shell import run_powershell, run_powershell_env
 
 pytestmark = pytest.mark.skipif(platform.system() != "Windows", reason="PowerShell only")
 
@@ -26,3 +28,40 @@ def test_env_value_is_not_executed():
     )
     assert rc == 0
     assert stdout == payload
+
+
+def test_chinese_roundtrip_run_powershell():
+    stdout, _, rc = run_powershell('Write-Output "中文测试"')
+    assert rc == 0
+    assert stdout == "中文测试"
+
+
+def test_chinese_roundtrip_run_powershell_env():
+    stdout, _, rc = run_powershell_env(
+        "Write-Output $env:MARVIS_TEST",
+        {"MARVIS_TEST": "中文测试"},
+    )
+    assert rc == 0
+    assert stdout == "中文测试"
+
+
+def test_run_guards_null_stdout(monkeypatch):
+    fake = SimpleNamespace(stdout=None, stderr=None, returncode=0)
+    monkeypatch.setattr(shell.subprocess, "run", lambda *args, **kwargs: fake)
+    assert shell.run("echo x") == ("", "", 0)
+
+
+def test_run_powershell_guards_null_stdout(monkeypatch):
+    fake = SimpleNamespace(stdout=None, stderr=None, returncode=0)
+    monkeypatch.setattr(shell.subprocess, "run", lambda *args, **kwargs: fake)
+    assert run_powershell('Write-Output "x"') == ("", "", 0)
+
+
+def test_run_powershell_env_returns_error_on_undecodable_output(monkeypatch):
+    def boom(*args, **kwargs):
+        raise UnicodeDecodeError("utf-8", b"\xd6\xd0", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(shell.subprocess, "run", boom)
+    stdout, message, rc = run_powershell_env('Write-Output "x"', {})
+    assert (stdout, rc) == ("", -1)
+    assert message

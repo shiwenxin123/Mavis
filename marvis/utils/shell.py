@@ -15,6 +15,17 @@ from typing import Optional, Tuple
 SYSTEM = platform.system()  # "Windows" | "Linux" | "Darwin"
 IS_WINDOWS = SYSTEM == "Windows"
 
+# 中文 Windows 的控制台默认使用本地代码页，直接按 UTF-8 解码会失败。
+# 脚本开头统一切换输出编码；``$OutputEncoding`` 覆盖管道/子进程场景。
+_UTF8_PREAMBLE = (
+    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n"
+    "$OutputEncoding = [System.Text.Encoding]::UTF8\n"
+)
+
+
+def _with_utf8_preamble(script: str) -> str:
+    return _UTF8_PREAMBLE + script
+
 
 def run(
     command: str,
@@ -31,10 +42,11 @@ def run(
             capture_output=True,
             text=True,
             encoding=encoding,
+            errors="replace",
             timeout=timeout,
             cwd=cwd,
         )
-        return proc.stdout.strip(), proc.stderr.strip(), proc.returncode
+        return (proc.stdout or "").strip(), (proc.stderr or "").strip(), proc.returncode
     except subprocess.TimeoutExpired:
         return "", "命令超时", -1
     except Exception as e:
@@ -43,6 +55,7 @@ def run(
 
 def run_powershell(script: str, timeout: int = 30) -> Tuple[str, str, int]:
     """运行 PowerShell 脚本（跨平台安全方式）"""
+    script = _with_utf8_preamble(script)
     if IS_WINDOWS:
         # 通过临时 .ps1 文件执行，避免命令行转义问题
         with tempfile.NamedTemporaryFile(
@@ -56,9 +69,14 @@ def run_powershell(script: str, timeout: int = 30) -> Tuple[str, str, int]:
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
             )
-            return result.stdout.strip(), result.stderr.strip(), result.returncode
+            return (
+                (result.stdout or "").strip(),
+                (result.stderr or "").strip(),
+                result.returncode,
+            )
         finally:
             try:
                 os.unlink(tmp_path)
@@ -70,9 +88,13 @@ def run_powershell(script: str, timeout: int = 30) -> Tuple[str, str, int]:
         if pwsh:
             proc = subprocess.run(
                 [pwsh, "-NoProfile", "-Command", script],
-                capture_output=True, text=True, encoding="utf-8", timeout=timeout
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
             )
-            return proc.stdout.strip(), proc.stderr.strip(), proc.returncode
+            return (proc.stdout or "").strip(), (proc.stderr or "").strip(), proc.returncode
         return "", "PowerShell 不可用（非 Windows 平台需安装 pwsh）", -1
 
 
@@ -86,6 +108,7 @@ def run_powershell_env(
     用户输入只写入子进程环境变量，脚本用 ``$env:NAME`` 读取，绝不拼接进脚本文本。
     Windows 走临时 ``.ps1``；非 Windows 尝试 ``pwsh -Command``。临时文件总会删除。
     """
+    script = _with_utf8_preamble(script)
     env = {**os.environ, **env_params}
     try:
         if IS_WINDOWS:
@@ -100,10 +123,15 @@ def run_powershell_env(
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
+                    errors="replace",
                     timeout=timeout,
                     env=env,
                 )
-                return result.stdout.strip(), result.stderr.strip(), result.returncode
+                return (
+                    (result.stdout or "").strip(),
+                    (result.stderr or "").strip(),
+                    result.returncode,
+                )
             finally:
                 try:
                     os.unlink(tmp_path)
@@ -118,10 +146,11 @@ def run_powershell_env(
             capture_output=True,
             text=True,
             encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             env=env,
         )
-        return result.stdout.strip(), result.stderr.strip(), result.returncode
+        return (result.stdout or "").strip(), (result.stderr or "").strip(), result.returncode
     except subprocess.TimeoutExpired:
         return "", "命令超时", -1
     except Exception as e:

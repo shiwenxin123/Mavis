@@ -133,6 +133,446 @@
           }
         }
       ]
+    },
+    {
+      "group": "analyze",
+      "mcp_name": "marvis_analyze",
+      "title": "文档分析",
+      "summary": "合同审查、数据分析、图表生成与文案润色",
+      "actions": [
+        {
+          "id": "analyze_contract",
+          "title": "合同审查",
+          "summary": "提取合同关键条款并识别风险点",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.analyze:analyze_contract",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "path"],
+            "properties": {
+              "action": {
+                "const": "analyze_contract",
+                "description": "动作名"
+              },
+              "path": {
+                "type": "string",
+                "description": "要审查的合同文件路径"
+              }
+            }
+          }
+        },
+        {
+          "id": "analyze_polish",
+          "title": "文案润色",
+          "summary": "分析文本质量并返回润色建议",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.analyze:analyze_polish",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "path"],
+            "properties": {
+              "action": {
+                "const": "analyze_polish",
+                "description": "动作名"
+              },
+              "path": {
+                "type": "string",
+                "description": "要润色的文本文件路径"
+              }
+            }
+          }
+        },
+        {
+          "id": "analyze_data",
+          "title": "数据分析",
+          "summary": "统计 Excel/CSV 数据的摘要、异常值与趋势",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.analyze:analyze_data",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "path"],
+            "properties": {
+              "action": {
+                "const": "analyze_data",
+                "description": "动作名"
+              },
+              "path": {
+                "type": "string",
+                "description": "要分析的 Excel 或 CSV 文件路径"
+              }
+            }
+          }
+        },
+        {
+          "id": "analyze_chart",
+          "title": "生成图表",
+          "summary": "从 Excel/CSV 生成图表并写入图片文件",
+          "risk": "write",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.analyze:analyze_chart",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "path", "output_path"],
+            "properties": {
+              "action": {
+                "const": "analyze_chart",
+                "description": "动作名"
+              },
+              "path": {
+                "type": "string",
+                "description": "要绘图的 Excel 或 CSV 文件路径"
+              },
+              "chart_type": {
+                "type": "string",
+                "description": "图表类型",
+                "enum": ["line", "bar", "hist", "pie", "scatter", "auto"],
+                "default": "auto"
+              },
+              "output_path": {
+                "type": "string",
+                "description": "图表输出图片路径，必须位于写根内"
+              },
+              "columns": {
+                "type": "array",
+                "description": "参与绘图的数值列名，空数组表示自动选择",
+                "items": {
+                  "type": "string",
+                  "description": "数值列名"
+                },
+                "default": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "group": "convert",
+      "mcp_name": "marvis_convert",
+      "title": "格式转换",
+      "summary": "在 JSON、Markdown、文本与 CSV 之间转换文件内容",
+      "actions": [
+        {
+          "id": "convert",
+          "title": "转换数据",
+          "summary": "把文件内容转换为指定格式并直接返回",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.convert:convert",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "path"],
+            "properties": {
+              "action": {
+                "const": "convert",
+                "description": "动作名"
+              },
+              "path": {
+                "type": "string",
+                "description": "要转换的源文件路径"
+              },
+              "format": {
+                "type": "string",
+                "description": "目标格式",
+                "enum": ["json", "markdown", "text", "csv"],
+                "default": "json"
+              }
+            }
+          }
+        },
+        {
+          "id": "convert_to_file",
+          "title": "转换并写入文件",
+          "summary": "把转换结果写入指定的输出文件",
+          "risk": "write",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.convert:convert_to_file",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "path", "format", "output_path"],
+            "properties": {
+              "action": {
+                "const": "convert_to_file",
+                "description": "动作名"
+              },
+              "path": {
+                "type": "string",
+                "description": "要转换的源文件路径"
+              },
+              "format": {
+                "type": "string",
+                "description": "目标格式",
+                "enum": ["json", "markdown", "text", "csv"],
+                "default": "json"
+              },
+              "output_path": {
+                "type": "string",
+                "description": "转换结果输出路径，必须位于写根内"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "group": "project",
+      "mcp_name": "marvis_project",
+      "title": "项目分析",
+      "summary": "扫描项目结构、解析依赖并生成 README",
+      "actions": [
+        {
+          "id": "project_scan",
+          "title": "扫描项目",
+          "summary": "识别技术栈、语言分布与入口文件",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.project:project_scan",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "project_scan",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "项目根目录"
+              },
+              "max_depth": {
+                "type": "integer",
+                "description": "扫描深度上限",
+                "default": 3,
+                "minimum": 1,
+                "maximum": 10
+              }
+            }
+          }
+        },
+        {
+          "id": "project_readme",
+          "title": "生成 README",
+          "summary": "根据项目扫描结果生成 README 文本",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.project:project_readme",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "project_readme",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "项目根目录"
+              }
+            }
+          }
+        },
+        {
+          "id": "project_deps",
+          "title": "解析依赖",
+          "summary": "解析 npm、pip 与 go 依赖清单",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.project:project_deps",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "project_deps",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "项目根目录"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "group": "knowledge",
+      "mcp_name": "marvis_knowledge",
+      "title": "知识库",
+      "summary": "构建图片图库与文档库索引并检索",
+      "actions": [
+        {
+          "id": "knowledge_gallery",
+          "title": "构建图库",
+          "summary": "扫描目录生成图片图库索引",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.knowledge:knowledge_gallery",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "knowledge_gallery",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "图库根目录"
+              },
+              "max_images": {
+                "type": "integer",
+                "description": "索引图片数量上限",
+                "default": 200,
+                "minimum": 1,
+                "maximum": 1000
+              }
+            }
+          }
+        },
+        {
+          "id": "knowledge_library",
+          "title": "构建文档库",
+          "summary": "扫描目录生成文档库索引",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.knowledge:knowledge_library",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "knowledge_library",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "文档库根目录"
+              },
+              "max_files": {
+                "type": "integer",
+                "description": "索引文档数量上限",
+                "default": 200,
+                "minimum": 1,
+                "maximum": 1000
+              }
+            }
+          }
+        },
+        {
+          "id": "knowledge_search",
+          "title": "检索知识库",
+          "summary": "按关键词检索图库或文档库",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.knowledge:knowledge_search",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root", "keyword"],
+            "properties": {
+              "action": {
+                "const": "knowledge_search",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "知识库根目录"
+              },
+              "keyword": {
+                "type": "string",
+                "description": "检索关键词"
+              },
+              "kind": {
+                "type": "string",
+                "description": "检索的索引类型",
+                "enum": ["images", "documents"],
+                "default": "images"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "group": "ocr",
+      "mcp_name": "marvis_ocr",
+      "title": "OCR 识别",
+      "summary": "识别图片文字并在目录中按文字检索",
+      "actions": [
+        {
+          "id": "ocr_image",
+          "title": "识别图片",
+          "summary": "对单张图片执行 OCR 并返回文字",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.ocr:ocr_image_action",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "path"],
+            "properties": {
+              "action": {
+                "const": "ocr_image",
+                "description": "动作名"
+              },
+              "path": {
+                "type": "string",
+                "description": "要识别的图片路径"
+              },
+              "lang": {
+                "type": "string",
+                "description": "Tesseract 语言包",
+                "default": "chi_sim+eng"
+              }
+            }
+          }
+        },
+        {
+          "id": "ocr_search",
+          "title": "按文字检索图片",
+          "summary": "扫描目录内图片并检索 OCR 文字",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.ocr:ocr_search_action",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root", "keyword"],
+            "properties": {
+              "action": {
+                "const": "ocr_search",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "图片扫描根目录"
+              },
+              "keyword": {
+                "type": "string",
+                "description": "检索关键词"
+              },
+              "ext": {
+                "type": "string",
+                "description": "图片扩展名过滤，如 .png，空字符串表示全部图片",
+                "default": ""
+              },
+              "lang": {
+                "type": "string",
+                "description": "Tesseract 语言包",
+                "default": "chi_sim+eng"
+              },
+              "max_files": {
+                "type": "integer",
+                "description": "最多处理的图片数量",
+                "default": 50,
+                "minimum": 1,
+                "maximum": 200
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

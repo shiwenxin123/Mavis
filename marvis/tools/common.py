@@ -82,6 +82,8 @@ def preview_or_execute(
     policy: Policy,
     preview_fn: Callable[[], Any],
     execute_fn: Callable[[], Any],
+    *,
+    meta: dict | None = None,
 ) -> ToolResult:
     """写操作的统一两阶段流程：dry-run 预览发一次性令牌，执行时校验同一计划。
 
@@ -89,7 +91,10 @@ def preview_or_execute(
     影响结果的路径替换为已解析的绝对路径，令牌才会绑定到具体目标。预览默认开启，
     只有显式 ``dry_run=False`` 才进入执行分支。核心层返回列表时统一包装成
     ``{"items", "count", "truncated"}`` 形状，字典等其它结果原样保留。
+    ``meta`` 会合并进两种结果的元数据，但 ``dry_run``/``confirm_token`` 始终由本函数
+    写入，调用方无法覆盖。
     """
+    extra = dict(meta or {})
     plan = {key: value for key, value in args.items() if key not in ("dry_run", "confirm_token")}
     if args.get("dry_run", True):
         try:
@@ -99,9 +104,10 @@ def preview_or_execute(
             return err(exc.code, exc.message, hint=exc.hint)
         except Exception as exc:  # 处理器不允许异常逃逸
             return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+        result_meta = {**extra, "dry_run": True, "confirm_token": token}
         if isinstance(result, list):
-            return items(result, dry_run=True, confirm_token=token)
-        return ok(result, dry_run=True, confirm_token=token)
+            return items(result, **result_meta)
+        return ok(result, **result_meta)
 
     try:
         policy.require_write()
@@ -111,6 +117,7 @@ def preview_or_execute(
         return err(exc.code, exc.message, hint=exc.hint)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+    result_meta = {**extra, "dry_run": False}
     if isinstance(result, list):
-        return items(result, dry_run=False)
-    return ok(result, dry_run=False)
+        return items(result, **result_meta)
+    return ok(result, **result_meta)

@@ -3,6 +3,7 @@
 from marvis.contracts import INVALID_ARGUMENT, POLICY_DENIED, UNSUPPORTED_PLATFORM
 from marvis.policy import Policy
 from marvis.tools import system
+from marvis.tools.common import preview_or_execute
 
 
 def _policy(tmp_path, *, allow_exec=True, platform_name="windows"):
@@ -89,12 +90,74 @@ def test_repair_dry_run_returns_plan_and_execute_needs_token(tmp_path):
     assert preview.ok is True
     assert preview.meta["dry_run"] is True
     assert preview.meta["confirm_token"]
+    assert preview.meta["untrusted"] is True
     assert isinstance(preview.data, dict)
-    assert len(preview.data["steps"]) == 3
+    assert preview.data["steps"] == system.system_manager.net_repair_plan()
+    assert len(preview.data["steps"]) == 6
+    assert ["ipconfig", "/release"] in [step["command"] for step in preview.data["steps"]]
 
     execute = system.repair({"action": "repair", "dry_run": False}, policy)
     assert execute.ok is False
     assert execute.error.code == POLICY_DENIED
+
+
+def test_repair_execute_marks_untrusted(monkeypatch, tmp_path):
+    monkeypatch.setattr(system.system_manager, "net_repair", lambda: [])
+    policy = _policy(tmp_path, allow_exec=True)
+    preview = system.repair({"action": "repair"}, policy)
+    executed = system.repair(
+        {
+            "action": "repair",
+            "dry_run": False,
+            "confirm_token": preview.meta["confirm_token"],
+        },
+        policy,
+    )
+    assert executed.ok is True
+    assert executed.meta["dry_run"] is False
+    assert executed.meta["untrusted"] is True
+    assert executed.data["count"] == 0
+
+
+def test_preview_or_execute_reserved_meta_cannot_be_overridden(tmp_path):
+    policy = _policy(tmp_path, allow_exec=True)
+    result = preview_or_execute(
+        "x",
+        {"action": "x"},
+        policy,
+        lambda: {"ok": True},
+        lambda: {"ok": True},
+        meta={"dry_run": "hijack", "confirm_token": "evil", "untrusted": True},
+    )
+    assert result.meta["dry_run"] is True
+    assert result.meta["confirm_token"] != "evil"
+    assert result.meta["untrusted"] is True
+
+
+def test_ports_requires_network(tmp_path):
+    policy = _policy(tmp_path)
+    policy.allow_network = False
+    result = system.ports({"action": "ports", "port": 1}, policy)
+    assert result.ok is False
+    assert result.error.code == POLICY_DENIED
+
+
+def test_processes_marks_truncated(monkeypatch, tmp_path):
+    rows = [{"Name": f"p{i}"} for i in range(3)]
+    monkeypatch.setattr(system.system_manager, "process_list", lambda sort_by, limit: rows)
+    result = system.processes({"action": "processes", "limit": 2}, _policy(tmp_path))
+    assert result.ok is True
+    assert result.data["count"] == 2
+    assert result.data["truncated"] is True
+
+
+def test_processes_not_truncated(monkeypatch, tmp_path):
+    rows = [{"Name": f"p{i}"} for i in range(2)]
+    monkeypatch.setattr(system.system_manager, "process_list", lambda sort_by, limit: rows)
+    result = system.processes({"action": "processes", "limit": 2}, _policy(tmp_path))
+    assert result.ok is True
+    assert result.data["count"] == 2
+    assert result.data["truncated"] is False
 
 
 def test_windows_only_action_rejects_other_platforms(tmp_path):

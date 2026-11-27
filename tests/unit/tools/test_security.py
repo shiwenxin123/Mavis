@@ -117,6 +117,51 @@ def test_open_ports_reports_unavailable_probe(monkeypatch, tmp_path):
     assert result.error.hint
 
 
+def test_open_ports_prefixed_probe_failure_maps_to_unsupported(monkeypatch, tmp_path):
+    message = f"{security.security_audit.PROBE_UNAVAILABLE_MESSAGE}: lsof 退出码 1"
+    monkeypatch.setattr(
+        security.security_audit, "check_open_ports", lambda: [{"error": message}]
+    )
+    result = security.open_ports(
+        {"action": "open_ports"}, _policy(tmp_path, platform_name="darwin")
+    )
+    assert result.ok is False
+    assert result.error.code == UNSUPPORTED_PLATFORM
+
+
+def test_sensitive_files_skips_content_of_symlink_outside_root(tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("password=abcdefghijklmnop\n", encoding="utf-8")
+    root = tmp_path / "root"
+    root.mkdir()
+    try:
+        (root / "config.txt").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("当前环境不允许创建符号链接")
+
+    findings = security.security_audit.check_sensitive_files(str(root))
+    assert not any(item["file"] == "config.txt" for item in findings)
+
+
+def test_sensitive_files_reports_symlink_name_but_not_content(tmp_path):
+    outside = tmp_path / "outside.id_rsa"
+    outside.write_text("password=abcdefghijklmnop\n", encoding="utf-8")
+    root = tmp_path / "root"
+    root.mkdir()
+    try:
+        (root / "id_rsa").symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("当前环境不允许创建符号链接")
+
+    findings = security.security_audit.check_sensitive_files(str(root))
+    assert any(
+        item["file"] == "id_rsa" and item["type"] == "敏感文件名" for item in findings
+    )
+    assert not any(
+        item["file"] == "id_rsa" and item["type"] == "敏感内容" for item in findings
+    )
+
+
 def test_full_passes_through_open_ports_failure(monkeypatch, tmp_path):
     monkeypatch.setattr(
         security.security_audit, "check_sensitive_files", lambda root: []

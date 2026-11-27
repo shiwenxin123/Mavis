@@ -1,14 +1,25 @@
 """敏感信息脱敏：工具输出在返回给调用方之前去掉密钥中间部分。
 
-匹配常见的 ``key=value`` 赋值、``sk-`` 前缀令牌与 PEM 私钥块。保留前 4 后 4
-个字符，其余用 ``*`` 替换；过短的密钥减少保留位数，避免整体泄露。
+匹配常见的 ``key=value`` / ``key: value`` / ``key value`` 赋值、JSON 风格
+``"key": "value"``、``sk-`` 前缀令牌与 PEM 私钥块。保留前 4 后 4 个字符，其余用
+``*`` 替换；过短的密钥整体掩码。``redact_data`` 还会按键名识别
+``PASSWORD`` / ``TOKEN`` / ``SECRET`` 等映射项，直接掩码其字符串值。
 """
 
 import re
 
+_KEY_NAME = (
+    r"(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|secret|token|"
+    r"password|passwd|pwd|credential)"
+)
 _KEY_VALUE_RE = re.compile(
-    r"(?i)\b(api[_-]?key|apikey|token|secret|password|passwd|pwd)\b"
-    r"(\s*[=:]\s*)(['\"]?)([A-Za-z0-9_\-]{8,})"
+    r"(?i)(?P<key>" + _KEY_NAME + r"[A-Za-z0-9_\-]*)"
+    r"(?P<sep>\s*[\"']?\s*(?:[=:]\s*|\s+))"
+    r"(?P<quote>[\"']?)"
+    r"(?P<secret>[^\s\"',;}\)\]]{8,})"
+)
+_SENSITIVE_KEY_RE = re.compile(
+    r"(?i)(?:api[_-]?key|apikey|access[_-]?key|token|secret|passwd|password|pwd|credential)"
 )
 _SK_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}")
 _PRIVATE_KEY_RE = re.compile(
@@ -21,15 +32,22 @@ _PRIVATE_KEY_PLACEHOLDER = "-----BEGIN PRIVATE KEY-----[REDACTED]-----END PRIVAT
 
 
 def _mask(secret: str) -> str:
-    """保留前 4 后 4，其余掩码；短密钥只保留前 2 后 2。"""
+    """保留前 4 后 4，其余掩码；短密钥减少保留位数或整体掩码。"""
     length = len(secret)
+    if length <= 4:
+        return "*" * length
     if length <= 8:
         return secret[:2] + "*" * (length - 4) + secret[-2:]
     return secret[:4] + "*" * (length - 8) + secret[-4:]
 
 
 def _mask_key_value(match: re.Match[str]) -> str:
-    return f"{match.group(1)}{match.group(2)}{match.group(3)}{_mask(match.group(4))}"
+    return (
+        match.group("key")
+        + match.group("sep")
+        + match.group("quote")
+        + _mask(match.group("secret"))
+    )
 
 
 def _mask_sk_token(match: re.Match[str]) -> str:
@@ -47,11 +65,25 @@ def redact(text: str) -> str:
 
 
 def redact_data(value):
-    """递归脱敏 dict/list/tuple 中的字符串值，键保持不变。"""
+    """递归脱敏 dict/list/tuple 中的字符串值，键保持不变。
+
+    映射键名命中敏感词（如 ``DB_PASSWORD``、``GITHUB_TOKEN``、
+    ``AWS_SECRET_ACCESS_KEY``）时，直接掩码该字符串值，而不是按其内容再匹配。
+    """
     if isinstance(value, str):
         return redact(value)
     if isinstance(value, dict):
-        return {key: redact_data(item) for key, item in value.items()}
+        result = {}
+        for key, item in value.items():
+            if (
+                isinstance(key, str)
+                and _SENSITIVE_KEY_RE.search(key)
+                and isinstance(item, str)
+            ):
+                result[key] = _mask(item)
+            else:
+                result[key] = redact_data(item)
+        return result
     if isinstance(value, list):
         return [redact_data(item) for item in value]
     if isinstance(value, tuple):

@@ -61,18 +61,35 @@ def _linux_sys_info() -> dict:
     info = {"OS": f"{platform.system()} {platform.release()}", "Arch": platform.machine(),
             "Hostname": platform.node()}
     try:
-        stdout, _, _ = run("cat /proc/cpuinfo | grep 'model name' | head -1 | cut -d: -f2")
+        try:
+            with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as fh:
+                for line in fh:
+                    if line.lower().startswith("model name"):
+                        info["CPU"] = line.split(":", 1)[1].strip()
+                        break
+        except (OSError, IndexError):
+            pass
+
+        stdout, _, _ = run(["nproc"], shell=False)
         if stdout:
-            info["CPU"] = stdout.strip()
-        stdout, _, _ = run("nproc")
-        if stdout:
-            info["CPUCores"] = int(stdout.strip())
-        stdout, _, _ = run("free -h | grep Mem | awk '{print $2}'")
-        if stdout:
-            info["RAM"] = stdout.strip()
-        stdout, _, _ = run("df -h / | tail -1 | awk '{print $2\" total, \"$4\" free\"}'")
-        if stdout:
-            info["Disk_Root"] = stdout.strip()
+            try:
+                info["CPUCores"] = int(stdout.strip())
+            except ValueError:
+                pass
+
+        stdout, _, _ = run(["free", "-h"], shell=False)
+        for line in stdout.splitlines():
+            parts = line.split()
+            if len(parts) > 1 and parts[0].lower().rstrip(":") == "mem":
+                info["RAM"] = parts[1]
+                break
+
+        stdout, _, _ = run(["df", "-h", "/"], shell=False)
+        lines = [line for line in stdout.splitlines() if line.strip()]
+        if len(lines) >= 2:
+            parts = lines[-1].split()
+            if len(parts) >= 4:
+                info["Disk_Root"] = f"{parts[1]} total, {parts[3]} free"
     except Exception:
         pass
     return info
@@ -98,8 +115,13 @@ $results | ConvertTo-Json
 
 
 def _linux_net_info() -> list:
-    stdout, _, _ = run("ip -4 addr show | grep inet | awk '{print $2, $NF}'")
-    return [{"interface": l.split()[1], "ip": l.split()[0]} for l in stdout.split("\n") if l.strip()]
+    stdout, _, _ = run(["ip", "-4", "addr", "show"], shell=False)
+    results = []
+    for line in stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "inet":
+            results.append({"interface": parts[-1], "ip": parts[1]})
+    return results
 
 
 _PROCESS_SORT_SCRIPTS = {
@@ -127,7 +149,10 @@ _PROCESS_SORT_KEYS = {"cpu": "-%cpu", "memory": "-%mem", "name": "comm"}
 
 
 def process_list(sort_by: str = "cpu", limit: int = 20) -> list:
-    """获取进程列表；``sort_by`` 只接受白名单值并映射到固定脚本。"""
+    """获取进程列表；``sort_by`` 只接受白名单值并映射到固定脚本。
+
+    多取一行（``limit + 1``），让调用方能够判断结果是否被截断。
+    """
     if sort_by not in _PROCESS_SORT_SCRIPTS:
         sort_by = "cpu"
     try:
@@ -135,13 +160,17 @@ def process_list(sort_by: str = "cpu", limit: int = 20) -> list:
     except (TypeError, ValueError):
         limit = 20
     limit = max(1, min(limit, 1000))
+    requested = limit + 1
 
     if not IS_WINDOWS:
         stdout, _, _ = run(
             ["ps", "aux", f"--sort={_PROCESS_SORT_KEYS[sort_by]}"], shell=False
         )
-        return [{"raw": line} for line in stdout.splitlines()[:limit] if line.strip()]
-    return _ps(_PROCESS_SORT_SCRIPTS[sort_by].format(limit=limit))
+        lines = [line for line in stdout.splitlines() if line.strip()]
+        if lines and lines[0].split() and lines[0].split()[0] in ("USER", "PID"):
+            lines = lines[1:]
+        return [{"raw": line} for line in lines[:requested]]
+    return _ps(_PROCESS_SORT_SCRIPTS[sort_by].format(limit=requested))
 
 
 _SERVICE_SCRIPT = r"""
@@ -163,7 +192,7 @@ def service_list(filter_name: Optional[str] = None, status: Optional[str] = None
     if not IS_WINDOWS:
         command = ["systemctl", "list-units", "--type=service", "--no-pager"]
         if status:
-            command.append(f"--state={status}")
+            command.append(f"--state={status.lower()}")
         stdout, _, _ = run(command, shell=False)
         return [{"raw": line} for line in stdout.splitlines() if line.strip()]
 
@@ -178,8 +207,8 @@ def service_list(filter_name: Optional[str] = None, status: Optional[str] = None
 def disk_usage() -> list:
     """获取磁盘使用情况"""
     if not IS_WINDOWS:
-        stdout, _, _ = run("df -h | grep -E '^/dev/'")
-        return [{"raw": l} for l in stdout.split("\n") if l.strip()]
+        stdout, _, _ = run(["df", "-h"], shell=False)
+        return [{"raw": line} for line in stdout.splitlines() if line.startswith("/dev/")]
 
     return _ps(r"""
 Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
@@ -281,22 +310,33 @@ $results | ConvertTo-Json
 """)
 
 
+_NET_REPAIR_STEPS = [
+    {"step": "刷新DNS缓存", "command": ["ipconfig", "/flushdns"]},
+    {"step": "释放IP地址", "command": ["ipconfig", "/release"]},
+    {"step": "重新获取IP", "command": ["ipconfig", "/renew"]},
+    {"step": "重置Winsock", "command": ["netsh", "winsock", "reset"]},
+    {"step": "重置IP配置", "command": ["netsh", "int", "ip", "reset"]},
+    {"step": "重新注册DNS", "command": ["ipconfig", "/registerdns"]},
+]
+
+
+def net_repair_plan() -> list[dict]:
+    """返回网络修复的固定步骤；预览与执行共用同一份列表。"""
+    return [
+        {"step": item["step"], "command": list(item["command"])}
+        for item in _NET_REPAIR_STEPS
+    ]
+
+
 def net_repair() -> list:
-    """网络修复：刷新 DNS / 重置 Winsock / 重置 IP"""
+    """网络修复：刷新 DNS / 释放并重新获取 IP / 重置 Winsock 与 IP / 注册 DNS。"""
     if not IS_WINDOWS:
         return [{"step": "Linux网络修复", "note": "请手动运行 sudo systemctl restart NetworkManager"}]
 
     steps = []
-    for cmd, name in [
-        (["ipconfig", "/flushdns"], "刷新DNS缓存"),
-        (["ipconfig", "/release"], "释放IP地址"),
-        (["ipconfig", "/renew"], "重新获取IP"),
-        (["netsh", "winsock", "reset"], "重置Winsock"),
-        (["netsh", "int", "ip", "reset"], "重置IP配置"),
-        (["ipconfig", "/registerdns"], "重新注册DNS"),
-    ]:
-        stdout, stderr, rc = run(cmd, shell=False, timeout=30)
-        steps.append({"step": name, "success": rc == 0, "output": stdout or stderr})
+    for item in net_repair_plan():
+        stdout, stderr, rc = run(item["command"], shell=False, timeout=30)
+        steps.append({"step": item["step"], "success": rc == 0, "output": stdout or stderr})
     return steps
 
 

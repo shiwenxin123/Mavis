@@ -101,7 +101,15 @@ def processes(args: dict, policy: Policy) -> ToolResult:
     value, failure = _invoke(system_manager.process_list, sort_by, limit)
     if failure is not None:
         return failure
-    return _wrap_list(value, action="processes")
+    if isinstance(value, dict):
+        if value.get("error"):
+            return map_core_error(value, action="processes")
+        rows = [value]
+    elif isinstance(value, list):
+        rows = value
+    else:
+        rows = []
+    return items(rows[:limit], truncated=len(rows) > limit, untrusted=True)
 
 
 def services(args: dict, policy: Policy) -> ToolResult:
@@ -136,6 +144,10 @@ def ports(args: dict, policy: Policy) -> ToolResult:
     failure = _guard(policy, _ALL_PLATFORMS)
     if failure is not None:
         return failure
+    try:
+        policy.require_network()
+    except PolicyError as exc:
+        return err(exc.code, exc.message, hint=exc.hint)
 
     port = args.get("port")
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
@@ -205,27 +217,13 @@ def repair(args: dict, policy: Policy) -> ToolResult:
 
     def preview() -> dict:
         return {
-            "steps": [
-                {
-                    "step": "flush_dns",
-                    "description": "刷新 DNS 缓存",
-                    "commands": ["ipconfig /flushdns"],
-                },
-                {
-                    "step": "reset_winsock",
-                    "description": "重置 Winsock",
-                    "commands": ["netsh winsock reset"],
-                },
-                {
-                    "step": "reset_ip",
-                    "description": "重置 IP 配置",
-                    "commands": ["netsh int ip reset"],
-                },
-            ],
-            "note": "部分命令需要管理员权限，执行前请确认当前网络配置",
+            "steps": system_manager.net_repair_plan(),
+            "note": "部分命令需要管理员权限；release/renew 可能短暂中断网络连接",
         }
 
     def execute():
         return system_manager.net_repair()
 
-    return preview_or_execute("repair", args, policy, preview, execute)
+    return preview_or_execute(
+        "repair", args, policy, preview, execute, meta={"untrusted": True}
+    )

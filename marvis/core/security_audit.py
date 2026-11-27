@@ -58,9 +58,19 @@ SENSITIVE_FILENAMES = {
 }
 
 
+def _is_within_real(root_real: str, path_real: str) -> bool:
+    """比较 realpath 后 path 是否位于 root 内（不跟随 root 之外的文件符号链接）。"""
+    try:
+        common = os.path.normcase(os.path.commonpath([root_real, path_real]))
+    except ValueError:  # 不同盘符
+        return False
+    return common == os.path.normcase(root_real)
+
+
 def check_sensitive_files(root: str) -> list[dict]:
     """扫描目录中的敏感文件"""
     findings = []
+    root_real = os.path.realpath(root)
     ext_skip = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".svg",
                 ".woff", ".woff2", ".ttf", ".eot", ".mp3", ".mp4", ".avi",
                 ".zip", ".rar", ".7z", ".gz", ".exe", ".dll", ".so", ".dylib"}
@@ -84,6 +94,9 @@ def check_sensitive_files(root: str) -> list[dict]:
                 continue
 
             try:
+                # 只读取 realpath 仍位于 root 内的文件；指向外部的符号链接只按名称报告。
+                if not _is_within_real(root_real, os.path.realpath(full)):
+                    continue
                 size = os.path.getsize(full)
                 if size > 500_000 or size == 0:
                     continue
@@ -98,9 +111,12 @@ def check_sensitive_files(root: str) -> list[dict]:
                             "count": len(matches),
                         })
                         break
-            except (PermissionError, OSError):
+            except (PermissionError, OSError, ValueError):
                 continue
     return findings
+
+
+_WILDCARD_ADDRESSES = {"", "0.0.0.0", "::", "[::]", "0:0:0:0:0:0:0:0", "*"}
 
 
 def _assess_port_risk(port: int, address: str) -> dict:
@@ -113,7 +129,7 @@ def _assess_port_risk(port: int, address: str) -> dict:
         return {"level": "高", "reason": f"{high_risk[port]} 服务暴露"}
     if port in med_risk:
         return {"level": "中", "reason": f"{med_risk[port]} 服务在 {port} 端口"}
-    if address == "0.0.0.0":
+    if address in _WILDCARD_ADDRESSES:
         return {"level": "中", "reason": "监听所有网络接口"}
     if address == "127.0.0.1":
         return {"level": "低", "reason": "仅本地访问"}
@@ -122,6 +138,11 @@ def _assess_port_risk(port: int, address: str) -> dict:
 
 PROC_NET_DIR = "/proc/net"
 PROBE_UNAVAILABLE_MESSAGE = "当前平台没有可用的端口探测工具（lsof）"
+
+
+def _probe_error(detail: str) -> str:
+    """给探针失败加上统一前缀，工具层据此映射为 UNSUPPORTED_PLATFORM。"""
+    return f"{PROBE_UNAVAILABLE_MESSAGE}: {detail}"
 
 
 def _decode_proc_address(raw: str, *, ipv6: bool) -> tuple[str, int]:
@@ -144,30 +165,41 @@ def _decode_proc_address(raw: str, *, ipv6: bool) -> tuple[str, int]:
 
 
 def _parse_proc_net(path: str, *, ipv6: bool) -> Optional[list[dict]]:
-    """解析一个 ``/proc/net/tcp[6]`` 文件；文件不可读时返回 ``None``。"""
+    """解析一个 ``/proc/net/tcp[6]`` 文件。
+
+    文件不可读时返回 ``None``；文件为空或存在不可解析的非表头行时抛 ``ValueError``，
+    避免把损坏的数据静默当成“没有监听端口”。
+    """
     entries: list[dict] = []
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
-            next(fh, None)  # 跳过表头
-            for line in fh:
-                parts = line.split()
-                if len(parts) < 4 or parts[3] != "0A":  # 0A = LISTEN
-                    continue
-                try:
-                    address, port = _decode_proc_address(parts[1], ipv6=ipv6)
-                except (ValueError, OSError):
-                    continue
-                entries.append(
-                    {
-                        "address": address,
-                        "port": port,
-                        "pid": 0,
-                        "process": "",
-                        "risk": _assess_port_risk(port, address),
-                    }
-                )
+        fh = open(path, "r", encoding="utf-8", errors="ignore")
     except OSError:
         return None
+    with fh:
+        header = next(fh, None)
+        if header is None:
+            raise ValueError("文件为空")
+        for line_number, line in enumerate(fh, start=2):
+            parts = line.split()
+            if not parts:
+                continue
+            if len(parts) < 4:
+                raise ValueError(f"第 {line_number} 行格式不可识别")
+            if parts[3] != "0A":  # 0A = LISTEN
+                continue
+            try:
+                address, port = _decode_proc_address(parts[1], ipv6=ipv6)
+            except (ValueError, OSError) as exc:
+                raise ValueError(f"第 {line_number} 行地址不可解析") from exc
+            entries.append(
+                {
+                    "address": address,
+                    "port": port,
+                    "pid": 0,
+                    "process": "",
+                    "risk": _assess_port_risk(port, address),
+                }
+            )
     return entries
 
 
@@ -185,17 +217,26 @@ def _dedupe_ports(entries: list[dict]) -> list[dict]:
 
 
 def _linux_open_ports(proc_dir: Optional[str] = None) -> list[dict]:
-    """从 ``/proc/net/tcp[6]`` 读取监听端口；两个文件都不可读时返回错误字典。"""
+    """从 ``/proc/net/tcp[6]`` 读取监听端口；任何失败都返回错误字典，绝不返回 ``[]``。"""
     base = proc_dir if proc_dir is not None else PROC_NET_DIR
     entries: list[dict] = []
     found = False
     for name, ipv6 in (("tcp", False), ("tcp6", True)):
-        parsed = _parse_proc_net(os.path.join(base, name), ipv6=ipv6)
-        if parsed is not None:
-            found = True
-            entries.extend(parsed)
+        path = os.path.join(base, name)
+        try:
+            parsed = _parse_proc_net(path, ipv6=ipv6)
+        except ValueError as exc:
+            return [{"error": _probe_error(f"无法解析 {path}: {exc}")}]
+        except OSError as exc:
+            return [{"error": _probe_error(f"读取 {path} 失败: {exc}")}]
+        if parsed is None:
+            continue
+        found = True
+        entries.extend(parsed)
     if not found:
-        return [{"error": f"无法读取 {base}/tcp 或 tcp6"}]
+        return [{"error": _probe_error(f"无法读取 {base}/tcp 或 tcp6")}]
+    if not entries:
+        return [{"error": _probe_error(f"未从 {base}/tcp[6] 解析到监听端口")}]
     return _dedupe_ports(entries)
 
 
@@ -241,7 +282,7 @@ def _parse_lsof_output(output: str) -> list[dict]:
 
 
 def _lsof_open_ports() -> list[dict]:
-    """Darwin 等无 ``/proc`` 的平台使用 lsof；工具缺失或失败时返回错误字典。"""
+    """Darwin 等无 ``/proc`` 的平台使用 lsof；任何失败都返回错误字典，绝不返回 ``[]``。"""
     try:
         result = subprocess.run(
             ["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"],
@@ -253,19 +294,22 @@ def _lsof_open_ports() -> list[dict]:
     except FileNotFoundError:
         return [{"error": PROBE_UNAVAILABLE_MESSAGE}]
     except Exception as exc:
-        return [{"error": f"lsof 执行失败: {exc}"}]
+        return [{"error": _probe_error(f"lsof 执行失败: {exc}")}]
     if result.returncode != 0:
-        return [{"error": result.stderr.strip() or f"lsof 退出码 {result.returncode}"}]
-    return _parse_lsof_output(result.stdout)
+        detail = result.stderr.strip() or f"lsof 退出码 {result.returncode}"
+        return [{"error": _probe_error(detail)}]
+    entries = _parse_lsof_output(result.stdout)
+    if not entries:
+        return [{"error": _probe_error("lsof 未返回监听端口")}]
+    return entries
 
 
 def _windows_open_ports() -> list[dict]:
     """Windows 监听端口查询（原有 PowerShell 实现）。"""
     out, err, rc = _run_ps("Get-NetTCPConnection -State Listen | Select-Object LocalAddress, LocalPort, OwningProcess | Sort-Object LocalPort | ConvertTo-Json")
-    if rc != 0:
-        return [{"error": err or "无法查询监听端口"}]
-    if not out:
-        return []
+    if rc != 0 or not out:
+        detail = err.strip() or "监听端口查询失败"
+        return [{"error": f"监听端口查询失败: {detail}"}]
     try:
         ports = json.loads(out)
         if isinstance(ports, dict):
@@ -277,7 +321,10 @@ def _windows_open_ports() -> list[dict]:
             if key in seen:
                 continue
             seen.add(key)
-            pid = p.get("OwningProcess", 0)
+            try:
+                pid = int(p.get("OwningProcess", 0) or 0)
+            except (TypeError, ValueError):
+                pid = 0
             proc_name = ""
             if pid:
                 try:
@@ -293,7 +340,7 @@ def _windows_open_ports() -> list[dict]:
                            "pid": pid, "process": proc_name, "risk": risk})
         return result
     except json.JSONDecodeError:
-        return [{"error": "无法解析端口查询结果"}]
+        return [{"error": "监听端口查询结果不可解析"}]
 
 
 def check_open_ports() -> list[dict]:

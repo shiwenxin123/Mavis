@@ -35,3 +35,54 @@ def test_redact_data_is_recursive():
     output = redact_data(payload)
     assert secret not in repr(output)
     assert output["count"] == 1
+
+
+def test_redact_data_masks_values_by_sensitive_key_name():
+    secret = "Q7zX9cV2bN4mK8pL6tR3"
+    payload = {
+        "DB_PASSWORD": secret,
+        "GITHUB_TOKEN": secret,
+        "OPENAI_API_KEY": secret,
+        "PATH": "C:\\Windows",
+    }
+    output = redact_data(payload)
+    assert secret not in repr(output)
+    assert secret[4:12] not in repr(output)
+    assert output["PATH"] == "C:\\Windows"
+
+
+def test_redacts_json_style_key_value():
+    secret = "Q7zX9cV2bN4mK8pL6tR3"
+    output = redact(f'"password": "{secret}"')
+    assert secret not in output
+    assert secret[4:12] not in output
+
+
+def test_redacts_json_style_without_spaces():
+    secret = "Q7zX9cV2bN4mK8pL6tR3"
+    output = redact(f'"token":"{secret}"')
+    assert secret not in output
+    assert secret[4:12] not in output
+
+
+def test_redacts_base64_and_jwt_alphabet():
+    secret = "AbCd+Ef/Gh==.IjKl:MnOp"
+    output = redact(f"secret={secret}")
+    assert secret not in output
+    assert secret[4:12] not in output
+
+
+def test_redacts_aws_secret_access_key():
+    secret = "Q7zX9cV2bN4mK8pL6tR3"
+    output = redact(f"AWS_SECRET_ACCESS_KEY={secret}")
+    assert secret not in output
+    assert secret[4:12] not in output
+    assert output.startswith("AWS_SECRET_ACCESS_KEY=")
+
+
+def test_redacts_space_separated_password():
+    secret = "Q7zX9cV2bN4mK8pL6tR3"
+    output = redact(f"password {secret}")
+    assert secret not in output
+    assert secret[4:12] not in output
+    assert output.startswith("password ")

@@ -109,7 +109,7 @@ def open_ports(args: dict, policy: Policy) -> ToolResult:
     error = _error_entry(value)
     if error is not None:
         message = str(error.get("error") or "")
-        if message == security_audit.PROBE_UNAVAILABLE_MESSAGE:
+        if message.startswith(security_audit.PROBE_UNAVAILABLE_MESSAGE):
             return err(
                 UNSUPPORTED_PLATFORM,
                 message,

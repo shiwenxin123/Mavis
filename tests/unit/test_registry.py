@@ -379,6 +379,74 @@ def test_registry_workflow_run_params_roundtrip(monkeypatch, tmp_path):
     assert calls == [("demo", {"project_name": "mavis"})]
 
 
+def test_load_manifest_applies_strict_root_schema():
+    groups = load_manifest()
+    assert groups
+    for group in groups:
+        for action in group.actions:
+            assert action.input_schema.get("additionalProperties") is False, (
+                f"{group.mcp_name}:{action.id}"
+            )
+
+
+def test_load_manifest_respects_explicit_root_opt_out(tmp_path):
+    payload = {
+        "version": 3,
+        "groups": [
+            {
+                "group": "a",
+                "mcp_name": "marvis_a",
+                "title": "A",
+                "summary": "a",
+                "actions": [
+                    {
+                        "id": "x",
+                        "title": "X",
+                        "summary": "x",
+                        "risk": "read",
+                        "platforms": ["windows"],
+                        "handler": "marvis.tools.help:help",
+                        "input_schema": {
+                            "type": "object",
+                            "required": ["action"],
+                            "additionalProperties": True,
+                            "properties": {
+                                "action": {"const": "x", "description": "动作名"}
+                            },
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+    path = tmp_path / "m.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    groups = load_manifest(path)
+    assert groups[0].actions[0].input_schema["additionalProperties"] is True
+
+
+def test_registry_rejects_unknown_top_level_key(monkeypatch, tmp_path):
+    monkeypatch.delenv("MARVIS_ALLOW_EXEC", raising=False)
+    policy = Policy.from_env(
+        cwd=str(tmp_path),
+        allowed_roots=(tmp_path,),
+        write_roots=(tmp_path,),
+    )
+    policy.platform = "windows"
+    result = get_registry().call(
+        "marvis_task", {"action": "task_list", "bogus": 1}, policy
+    )
+    assert result.ok is False
+    assert result.error.code == INVALID_ARGUMENT
+
+
+def test_workflow_params_object_stays_free_form_after_root_strictness():
+    action = get_registry().action("marvis_workflow", "workflow_run")
+    assert action is not None
+    payload = {"action": "workflow_run", "name": "x", "params": {"anything": "y"}}
+    assert validate_args(action.input_schema, payload) == []
+
+
 def test_validate_args_rejects_bool_for_integer():
     schema = _object_schema(root={"type": "string"}, limit={"type": "integer"})
     problems = validate_args(schema, {"action": "search", "root": ".", "limit": True})

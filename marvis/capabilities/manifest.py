@@ -54,6 +54,11 @@ def _parse_action(raw: object) -> ActionSpec:
         raise TypeError("requires must be a list")
     if not isinstance(examples, (list, tuple)):
         raise TypeError("examples must be a list")
+    schema = raw["input_schema"]
+    # 动作根 schema 默认严格（拒绝未声明参数），需要自由对象的动作可显式
+    # 声明 additionalProperties: true；嵌套对象仍保持 JSON Schema 默认语义。
+    if isinstance(schema, dict) and "additionalProperties" not in schema:
+        schema = {**schema, "additionalProperties": False}
     return ActionSpec(
         id=raw["id"],
         title=raw.get("title", ""),
@@ -63,7 +68,7 @@ def _parse_action(raw: object) -> ActionSpec:
         handler=raw["handler"],
         requires=tuple(requires),
         examples=tuple(examples),
-        input_schema=raw["input_schema"],
+        input_schema=schema,
     )
 
 

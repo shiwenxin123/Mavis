@@ -183,6 +183,37 @@ def test_run_token_is_bound_to_name(monkeypatch, tmp_path):
     assert called == []
 
 
+def test_run_failed_command_result_stays_data(monkeypatch, tmp_path):
+    """命令已执行但失败（带 status 与 error）必须保留结果数据，而不是映射成错误。"""
+    monkeypatch.setattr(task_scheduler, "get_task", lambda name: dict(TASK))
+    failed = {
+        "task": "demo",
+        "time": "2026-11-27 10:00:00",
+        "status": "failed",
+        "output": "partial output",
+        "error": "boom",
+    }
+    monkeypatch.setattr(task_scheduler, "run_task", lambda name: dict(failed))
+    policy = _policy(monkeypatch, tmp_path, exec_allowed=True)
+    preview = task.run_task_action({"action": "task_run", "name": "demo"}, policy)
+    executed = task.run_task_action(
+        {
+            "action": "task_run",
+            "name": "demo",
+            "dry_run": False,
+            "confirm_token": preview.meta["confirm_token"],
+        },
+        policy,
+    )
+    assert executed.ok is True
+    assert executed.meta["dry_run"] is False
+    assert executed.meta["untrusted"] is True
+    assert executed.data["task"] == "demo"
+    assert executed.data["status"] == "failed"
+    assert executed.data["output"] == "partial output"
+    assert executed.data["error"] == "boom"
+
+
 # --- delete ---------------------------------------------------------------
 
 

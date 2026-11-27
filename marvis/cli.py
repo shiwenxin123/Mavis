@@ -19,6 +19,26 @@ Marvis CLI — 命令行入口。
 
 import json
 
+# marvis.core.workflow 运行器支持的步骤类型，以及各类型必需字段。
+_WORKFLOW_STEP_TYPES = frozenset({"command", "python", "powershell", "condition", "notify"})
+_STEP_REQUIRED_KEY = {"command": "command", "powershell": "command", "python": "code"}
+
+
+def _steps_problem(steps):
+    """校验工作流步骤数组，返回可直接展示的错误描述；通过时返回 None。"""
+    for index, step in enumerate(steps):
+        label = f"步骤 {index + 1}"
+        if not isinstance(step, dict):
+            return f"{label} 必须是 JSON 对象"
+        step_type = step.get("type")
+        if not isinstance(step_type, str) or step_type not in _WORKFLOW_STEP_TYPES:
+            allowed = ", ".join(sorted(_WORKFLOW_STEP_TYPES))
+            return f"{label} 的 type 无效，可选值: {allowed}"
+        required_key = _STEP_REQUIRED_KEY.get(step_type)
+        if required_key and not isinstance(step.get(required_key), str):
+            return f"{label} 缺少 {required_key} 字段"
+    return None
+
 
 def main():
     """主 CLI 入口"""
@@ -224,6 +244,9 @@ def _dispatch(args):
         elif args.action == "templates":
             result = builtin_templates()
         elif args.action == "run":
+            if not args.name:
+                _output({"error": "需要 --name"}, args)
+                return
             params = json.loads(args.params) if args.params else None
             result = run_workflow(args.name, params)
         elif args.action == "create":
@@ -241,12 +264,25 @@ def _dispatch(args):
             if not isinstance(steps, list):
                 _output({"error": "--steps 必须是 JSON 数组"}, args)
                 return
-            result = create_workflow(args.name, steps)
+            problem = _steps_problem(steps)
+            if problem:
+                _output({"error": problem}, args)
+                return
+            try:
+                result = create_workflow(args.name, steps)
+            except OSError as exc:
+                _output({"error": f"创建工作流失败: {exc}"}, args)
+                return
         elif args.action == "delete":
             if not args.name:
                 _output({"error": "需要 --name"}, args)
                 return
-            result = {"deleted": delete_workflow(args.name)}
+            try:
+                deleted = delete_workflow(args.name)
+            except OSError as exc:
+                _output({"error": f"删除工作流失败: {exc}"}, args)
+                return
+            result = {"deleted": deleted}
         else:
             result = {"error": "请使用 list/run/templates/create/delete"}
         _output(result, args)

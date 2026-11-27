@@ -90,9 +90,15 @@ def _optional_ext(value: object) -> tuple[str | None, ToolResult | None]:
 
 
 def _map_list_error(result: ToolResult, *, action: str) -> ToolResult:
-    """核心层以单元素 ``[{"error": ...}]`` 表示失败时转换为结构化错误。"""
-    if result.ok and isinstance(result.data, list) and len(result.data) == 1:
-        entry = result.data[0]
+    """核心层以单元素 ``[{"error": ...}]`` 表示失败时转换为结构化错误。
+
+    列表结果此时已被 :func:`preview_or_execute` 包装成 ``{"items", ...}`` 形状。
+    """
+    if not result.ok or not isinstance(result.data, dict):
+        return result
+    values = result.data.get("items")
+    if isinstance(values, list) and len(values) == 1:
+        entry = values[0]
         if isinstance(entry, dict) and entry.get("error"):
             return map_core_error(entry, action=action)
     return result
@@ -141,7 +147,7 @@ def empty_dirs(args: dict, policy: Policy) -> ToolResult:
         result = file_organizer.find_empty_dirs(str(resolved))
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return items([str(path) for path in result])
+    return items([str(path) for path in result], untrusted=True)
 
 
 def rename(args: dict, policy: Policy) -> ToolResult:

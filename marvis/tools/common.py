@@ -9,6 +9,7 @@ from marvis.contracts import (
     INVALID_ARGUMENT,
     ToolResult,
     err,
+    items,
     ok,
 )
 from marvis.core import doc_analyzer
@@ -86,7 +87,8 @@ def preview_or_execute(
 
     ``plan`` 由 ``args`` 去掉 ``dry_run``/``confirm_token`` 得到，调用方必须把
     影响结果的路径替换为已解析的绝对路径，令牌才会绑定到具体目标。预览默认开启，
-    只有显式 ``dry_run=False`` 才进入执行分支。
+    只有显式 ``dry_run=False`` 才进入执行分支。核心层返回列表时统一包装成
+    ``{"items", "count", "truncated"}`` 形状，字典等其它结果原样保留。
     """
     plan = {key: value for key, value in args.items() if key not in ("dry_run", "confirm_token")}
     if args.get("dry_run", True):
@@ -97,6 +99,8 @@ def preview_or_execute(
             return err(exc.code, exc.message, hint=exc.hint)
         except Exception as exc:  # 处理器不允许异常逃逸
             return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+        if isinstance(result, list):
+            return items(result, dry_run=True, confirm_token=token)
         return ok(result, dry_run=True, confirm_token=token)
 
     try:
@@ -107,4 +111,6 @@ def preview_or_execute(
         return err(exc.code, exc.message, hint=exc.hint)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+    if isinstance(result, list):
+        return items(result, dry_run=False)
     return ok(result, dry_run=False)

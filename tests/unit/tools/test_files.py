@@ -28,6 +28,9 @@ def test_dry_run_does_not_rename(tmp_path):
     f.write_text("x", encoding="utf-8")
     r = rename(_rename_args(tmp_path), _policy(tmp_path))
     assert r.ok and r.meta["dry_run"] is True
+    assert r.data["items"][0]["new_name"] == "a.txt"
+    assert r.data["count"] == 1
+    assert r.data["truncated"] is False
     assert (tmp_path / "A.TXT").exists()
 
 
@@ -48,6 +51,9 @@ def test_execute_with_token_renames(tmp_path):
     )
     assert r.ok is True
     assert r.meta["dry_run"] is False
+    assert r.data["items"][0]["status"] == "success"
+    assert r.data["count"] == 1
+    assert r.data["truncated"] is False
     assert (tmp_path / "a.txt").exists()
 
 
@@ -103,6 +109,7 @@ def test_empty_dirs_returns_string_items(tmp_path):
     assert r.ok is True
     assert r.data["count"] == 1
     assert r.data["items"][0].endswith("empty")
+    assert r.meta["untrusted"] is True
 
 
 def test_analyze_returns_summary_as_untrusted(tmp_path):
@@ -129,6 +136,9 @@ def test_compress_previews_or_reports_dependency(tmp_path):
     r = compress({"action": "compress", "root": str(tmp_path)}, _policy(tmp_path))
     if r.ok:
         assert r.meta["dry_run"] is True and r.meta["confirm_token"]
+        assert r.data["items"] == []
+        assert r.data["count"] == 0
+        assert r.data["truncated"] is False
     else:
         assert r.error.code == DEPENDENCY_MISSING
 
@@ -138,5 +148,8 @@ def test_encoding_previews_or_reports_dependency(tmp_path):
     r = encoding({"action": "encoding", "root": str(tmp_path)}, _policy(tmp_path))
     if r.ok:
         assert r.meta["dry_run"] is True and r.meta["confirm_token"]
+        assert r.data["items"][0]["name"] == "note.md"
+        assert r.data["count"] == 1
+        assert r.data["truncated"] is False
     else:
         assert r.error.code == DEPENDENCY_MISSING

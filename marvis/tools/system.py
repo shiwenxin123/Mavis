@@ -12,6 +12,7 @@ from marvis.tools.common import map_core_error, preview_or_execute
 from marvis.utils.redact import redact_data
 
 _ALL_PLATFORMS = ("windows", "linux", "darwin")
+_READ_PLATFORMS = ("windows", "linux")
 _WINDOWS = ("windows",)
 _PROCESS_SORTS = ("cpu", "memory", "name")
 _ENV_SCOPES = ("user", "system")
@@ -59,7 +60,7 @@ def _wrap_any(value: object, *, action: str) -> ToolResult:
 
 
 def info(args: dict, policy: Policy) -> ToolResult:
-    failure = _guard(policy, _ALL_PLATFORMS)
+    failure = _guard(policy, _READ_PLATFORMS)
     if failure is not None:
         return failure
     value, failure = _invoke(system_manager.sys_info)
@@ -69,7 +70,7 @@ def info(args: dict, policy: Policy) -> ToolResult:
 
 
 def network(args: dict, policy: Policy) -> ToolResult:
-    failure = _guard(policy, _ALL_PLATFORMS)
+    failure = _guard(policy, _READ_PLATFORMS)
     if failure is not None:
         return failure
     value, failure = _invoke(system_manager.net_info)
@@ -79,7 +80,7 @@ def network(args: dict, policy: Policy) -> ToolResult:
 
 
 def processes(args: dict, policy: Policy) -> ToolResult:
-    failure = _guard(policy, _ALL_PLATFORMS)
+    failure = _guard(policy, _READ_PLATFORMS)
     if failure is not None:
         return failure
 
@@ -131,7 +132,7 @@ def services(args: dict, policy: Policy) -> ToolResult:
 
 
 def disks(args: dict, policy: Policy) -> ToolResult:
-    failure = _guard(policy, _ALL_PLATFORMS)
+    failure = _guard(policy, _READ_PLATFORMS)
     if failure is not None:
         return failure
     value, failure = _invoke(system_manager.disk_usage)

@@ -17,18 +17,26 @@ def _ps(
     script: str,
     timeout: int = 30,
     env_params: Optional[dict[str, str]] = None,
+    *,
+    empty_as_list: bool = False,
 ) -> dict:
-    """运行 PowerShell 脚本并返回解析后的 JSON；用户值只通过环境变量传入。"""
+    """运行 PowerShell 脚本并返回解析后的 JSON；用户值只通过环境变量传入。
+
+    ``empty_as_list`` 供列表类动作使用：PowerShell 对空集合执行 ``ConvertTo-Json``
+    会输出空字符串，此时应表示「没有条目」而不是错误。
+    """
     if not IS_WINDOWS:
         return {"error": "此功能仅支持 Windows"}
     stdout, stderr, rc = run_powershell_env(script, env_params or {}, timeout)
     if rc != 0 and not stdout:
         return {"error": stderr or "PowerShell 执行失败"}
+    if not stdout.strip():
+        return [] if empty_as_list else {"error": stderr or "无输出"}
     try:
         return json.loads(stdout)
 
     except json.JSONDecodeError:
-        return {"raw": stdout, "error": stderr} if stdout else {"error": stderr or "无输出"}
+        return {"raw": stdout, "error": stderr}
 
 
 def sys_info() -> dict:
@@ -111,7 +119,7 @@ foreach ($a in $adapters) {
     }
 }
 $results | ConvertTo-Json
-""")
+""", empty_as_list=True)
 
 
 def _linux_net_info() -> list:
@@ -170,7 +178,7 @@ def process_list(sort_by: str = "cpu", limit: int = 20) -> list:
         if lines and lines[0].split() and lines[0].split()[0] in ("USER", "PID"):
             lines = lines[1:]
         return [{"raw": line} for line in lines[:requested]]
-    return _ps(_PROCESS_SORT_SCRIPTS[sort_by].format(limit=requested))
+    return _ps(_PROCESS_SORT_SCRIPTS[sort_by].format(limit=requested), empty_as_list=True)
 
 
 _SERVICE_SCRIPT = r"""
@@ -201,7 +209,7 @@ def service_list(filter_name: Optional[str] = None, status: Optional[str] = None
         env_params["MARVIS_SERVICE_FILTER"] = str(filter_name)
     if status:
         env_params["MARVIS_SERVICE_STATUS"] = str(status)
-    return _ps(_SERVICE_SCRIPT, env_params=env_params)
+    return _ps(_SERVICE_SCRIPT, env_params=env_params, empty_as_list=True)
 
 
 def disk_usage() -> list:
@@ -224,7 +232,7 @@ Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
         Usage_Pct = if ($total -gt 0) { [math]::Round($used/$total*100, 1) } else { 0 }
     }
 } | ConvertTo-Json
-""")
+""", empty_as_list=True)
 
 
 _PORT_SCRIPT = r"""
@@ -275,7 +283,7 @@ def firewall_rules(direction: Optional[str] = None) -> list:
             f"{{ $_.Direction -eq '{_FIREWALL_DIRECTIONS[normalized]}' }}"
         )
     script += " | Select-Object DisplayName, Direction, Action, Profile | ConvertTo-Json"
-    return _ps(script)
+    return _ps(script, empty_as_list=True)
 
 
 def system_clean() -> list:
@@ -307,7 +315,7 @@ if (Test-Path $wuPath) {
     $results += @{Category="Windows更新缓存"; Path=$wuPath; FileCount=$files.Count; Size_MB=[math]::Round($size/1MB,1)}
 }
 $results | ConvertTo-Json
-""")
+""", empty_as_list=True)
 
 
 _NET_REPAIR_STEPS = [
@@ -353,7 +361,7 @@ def startup_list() -> list:
     if not IS_WINDOWS:
         stdout, _, _ = run("systemctl list-unit-files --type=service --state=enabled --no-pager")
         return [{"raw": l} for l in stdout.split("\n") if l.strip()]
-    return _ps("Get-CimInstance Win32_StartupCommand | Select-Object Name, Command, Location | ConvertTo-Json")
+    return _ps("Get-CimInstance Win32_StartupCommand | Select-Object Name, Command, Location | ConvertTo-Json", empty_as_list=True)
 
 
 def power_plan() -> dict:

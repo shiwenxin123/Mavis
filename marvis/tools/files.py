@@ -121,7 +121,8 @@ def analyze(args: dict, policy: Policy) -> ToolResult:
         result = file_organizer.organize_summary(str(resolved), max_depth)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return ok(result, untrusted=True)
+    skipped = result.pop("skipped_outside_links", 0) if isinstance(result, dict) else 0
+    return ok(result, untrusted=True, skipped_outside_links=skipped)
 
 
 def duplicates(args: dict, policy: Policy) -> ToolResult:
@@ -136,7 +137,11 @@ def duplicates(args: dict, policy: Policy) -> ToolResult:
         result = file_organizer.find_duplicates(files)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return items(result, untrusted=True)
+    return items(
+        result,
+        untrusted=True,
+        skipped_outside_links=getattr(files, "skipped_outside_links", 0),
+    )
 
 
 def empty_dirs(args: dict, policy: Policy) -> ToolResult:
@@ -175,7 +180,9 @@ def rename(args: dict, policy: Policy) -> ToolResult:
     def execute() -> list[dict]:
         return batch_processor.batch_rename(root, pattern=pattern, dry_run=False, ext=ext)
 
-    return preview_or_execute("rename", call_args, policy, preview, execute)
+    return preview_or_execute(
+        "rename", call_args, policy, preview, execute, meta={"untrusted": True}
+    )
 
 
 def compress(args: dict, policy: Policy) -> ToolResult:
@@ -218,7 +225,9 @@ def compress(args: dict, policy: Policy) -> ToolResult:
             root, quality=quality, max_size=max_size, ext=ext, dry_run=False
         )
 
-    result = preview_or_execute("compress", call_args, policy, preview, execute)
+    result = preview_or_execute(
+        "compress", call_args, policy, preview, execute, meta={"untrusted": True}
+    )
     return _map_list_error(result, action="compress")
 
 
@@ -252,7 +261,17 @@ def merge_pdf(args: dict, policy: Policy) -> ToolResult:
     def execute() -> dict:
         return batch_processor.merge_pdfs(root, output)
 
-    result = preview_or_execute("merge_pdf", call_args, policy, preview, execute)
+    result = preview_or_execute(
+        "merge_pdf",
+        call_args,
+        policy,
+        preview,
+        execute,
+        meta={
+            "untrusted": True,
+            "skipped_outside_links": getattr(scanned, "skipped_outside_links", 0),
+        },
+    )
     return _map_dict_error(result, action="merge_pdf")
 
 
@@ -278,5 +297,7 @@ def encoding(args: dict, policy: Policy) -> ToolResult:
     def execute() -> list[dict]:
         return batch_processor.convert_encoding(root, target_encoding=target, dry_run=False)
 
-    result = preview_or_execute("encoding", call_args, policy, preview, execute)
+    result = preview_or_execute(
+        "encoding", call_args, policy, preview, execute, meta={"untrusted": True}
+    )
     return _map_list_error(result, action="encoding")

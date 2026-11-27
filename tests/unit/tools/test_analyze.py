@@ -121,26 +121,51 @@ def test_chart_without_matplotlib_is_dependency_missing(tmp_path):
         allowed_roots=(FIXTURES, tmp_path),
         write_roots=(tmp_path,),
     )
-    r = analyze.analyze_chart(
-        {
-            "action": "analyze_chart",
-            "path": str(SAMPLE_CSV),
-            "chart_type": "line",
-            "output_path": str(tmp_path / "chart.png"),
-        },
+    args = {
+        "action": "analyze_chart",
+        "path": str(SAMPLE_CSV),
+        "chart_type": "line",
+        "output_path": str(tmp_path / "chart.png"),
+    }
+    preview = analyze.analyze_chart(args, policy)
+    assert preview.ok is True and preview.meta["dry_run"] is True
+    executed = analyze.analyze_chart(
+        {**args, "dry_run": False, "confirm_token": preview.meta["confirm_token"]},
         policy,
     )
-    assert r.ok is False and r.error.code == DEPENDENCY_MISSING
-    assert "matplotlib" in (r.error.message or "")
+    assert executed.ok is False and executed.error.code == DEPENDENCY_MISSING
+    assert "matplotlib" in (executed.error.message or "")
 
 
-def test_chart_delegates_to_core(tmp_path, monkeypatch):
-    captured = {}
+def test_chart_preview_does_not_call_core(tmp_path, monkeypatch):
+    called = []
+    monkeypatch.setattr(doc_analyzer, "generate_chart", lambda *a, **k: called.append(True))
+    policy = Policy.from_env(
+        cwd=str(tmp_path),
+        allowed_roots=(FIXTURES, tmp_path),
+        write_roots=(tmp_path,),
+    )
+    out = tmp_path / "chart.png"
+    r = analyze.analyze_chart(
+        {"action": "analyze_chart", "path": str(SAMPLE_CSV), "output_path": str(out)},
+        policy,
+    )
+    assert r.ok is True and called == []
+    assert r.meta["dry_run"] is True and r.meta["untrusted"] is True
+    assert r.meta["confirm_token"]
+    assert r.data == {
+        "input_path": str(SAMPLE_CSV.resolve()),
+        "output_path": str(out.resolve()),
+        "chart_type": "auto",
+        "columns": [],
+        "overwrite": False,
+    }
+    assert not out.exists()
 
+
+def test_chart_execute_with_token_writes(tmp_path, monkeypatch):
     def fake_chart(filepath, chart_type="auto", output_path=None, columns=None):
-        captured.update(
-            filepath=filepath, chart_type=chart_type, output_path=output_path, columns=columns
-        )
+        Path(output_path).write_bytes(b"PNG")
         return {"chart_path": output_path, "chart_type": chart_type}
 
     monkeypatch.setattr(doc_analyzer, "generate_chart", fake_chart)
@@ -150,22 +175,64 @@ def test_chart_delegates_to_core(tmp_path, monkeypatch):
         write_roots=(tmp_path,),
     )
     out = tmp_path / "chart.png"
-    r = analyze.analyze_chart(
+    args = {
+        "action": "analyze_chart",
+        "path": str(SAMPLE_CSV),
+        "chart_type": "bar",
+        "output_path": str(out),
+        "columns": ["revenue"],
+    }
+    preview = analyze.analyze_chart(args, policy)
+    assert not out.exists()
+
+    executed = analyze.analyze_chart(
+        {**args, "dry_run": False, "confirm_token": preview.meta["confirm_token"]},
+        policy,
+    )
+    assert executed.ok is True
+    assert executed.meta["dry_run"] is False and executed.meta["untrusted"] is True
+    assert executed.data == {"chart_path": str(out.resolve()), "chart_type": "bar"}
+    assert out.read_bytes() == b"PNG"
+
+    replay = analyze.analyze_chart(
+        {**args, "dry_run": False, "confirm_token": preview.meta["confirm_token"]},
+        policy,
+    )
+    assert replay.ok is False and replay.error.code == POLICY_DENIED
+
+
+def test_chart_tampered_output_path_is_policy_denied(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        doc_analyzer,
+        "generate_chart",
+        lambda filepath, chart_type="auto", output_path=None, columns=None: {
+            "chart_path": output_path,
+            "chart_type": chart_type,
+        },
+    )
+    policy = Policy.from_env(
+        cwd=str(tmp_path),
+        allowed_roots=(FIXTURES, tmp_path),
+        write_roots=(tmp_path,),
+    )
+    out_a = tmp_path / "a.png"
+    out_b = tmp_path / "b.png"
+    preview = analyze.analyze_chart(
+        {"action": "analyze_chart", "path": str(SAMPLE_CSV), "output_path": str(out_a)},
+        policy,
+    )
+    tampered = analyze.analyze_chart(
         {
             "action": "analyze_chart",
             "path": str(SAMPLE_CSV),
-            "chart_type": "bar",
-            "output_path": str(out),
-            "columns": ["revenue"],
+            "output_path": str(out_b),
+            "dry_run": False,
+            "confirm_token": preview.meta["confirm_token"],
         },
         policy,
     )
-    assert r.ok is True
-    assert r.data == {"chart_path": str(out.resolve()), "chart_type": "bar"}
-    assert captured["chart_type"] == "bar"
-    assert captured["columns"] == ["revenue"]
-    assert Path(captured["output_path"]) == out.resolve()
-    assert Path(captured["filepath"]) == SAMPLE_CSV.resolve()
+    assert tampered.ok is False and tampered.error.code == POLICY_DENIED
+    assert not out_b.exists()
 
 
 def test_chart_requires_output_path():

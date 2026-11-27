@@ -10,7 +10,7 @@ import re
 
 _KEY_NAME = (
     r"(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|secret|token|"
-    r"password|passwd|pwd|credential)"
+    r"password|passwd|pwd|credential|url|dsn|conn|uri)"
 )
 _KEY_VALUE_RE = re.compile(
     r"(?i)(?P<key>" + _KEY_NAME + r"[A-Za-z0-9_\-]*)"
@@ -19,7 +19,13 @@ _KEY_VALUE_RE = re.compile(
     r"(?P<secret>[^\s\"',;}\)\]]{8,})"
 )
 _SENSITIVE_KEY_RE = re.compile(
-    r"(?i)(?:api[_-]?key|apikey|access[_-]?key|token|secret|passwd|password|pwd|credential)"
+    r"(?i)(?:api[_-]?key|apikey|access[_-]?key|token|secret|passwd|password|pwd|"
+    r"credential|url|dsn|conn|uri)"
+)
+_CREDENTIAL_URL_RE = re.compile(
+    r"(?P<scheme>[A-Za-z][A-Za-z0-9+.\-]*://)"
+    r"(?P<user>[^/\s:@]+)"
+    r":(?P<password>[^/\s@]+)@"
 )
 _SK_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}")
 _PRIVATE_KEY_RE = re.compile(
@@ -55,11 +61,23 @@ def _mask_sk_token(match: re.Match[str]) -> str:
     return "sk-" + _mask(token[3:])
 
 
+def _mask_credential_url(match: re.Match[str]) -> str:
+    """只掩码带用户名与密码的 URL 连接串中的密码部分。"""
+    return (
+        match.group("scheme")
+        + match.group("user")
+        + ":"
+        + _mask(match.group("password"))
+        + "@"
+    )
+
+
 def redact(text: str) -> str:
     """返回脱敏后的文本；非字符串输入原样返回。"""
     if not isinstance(text, str):
         return text
     text = _PRIVATE_KEY_RE.sub(_PRIVATE_KEY_PLACEHOLDER, text)
+    text = _CREDENTIAL_URL_RE.sub(_mask_credential_url, text)
     text = _KEY_VALUE_RE.sub(_mask_key_value, text)
     return _SK_TOKEN_RE.sub(_mask_sk_token, text)
 

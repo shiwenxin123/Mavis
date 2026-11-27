@@ -376,6 +376,40 @@ def test_fetch_page_reads_at_most_max_bytes(monkeypatch):
     assert (text, error, rc) == ("0123", "", 0)
 
 
+def test_fetch_page_ex_reports_truncation(monkeypatch):
+    _install(monkeypatch, _FakeResponse(b"0123456789"))
+    result = web_monitor.fetch_page_ex("http://8.8.8.8/", max_bytes=4)
+    assert result == ("0123", "", 0, True)
+
+
+def test_fetch_page_ex_exact_limit_is_not_truncated(monkeypatch):
+    _install(monkeypatch, _FakeResponse(b"0123"))
+    result = web_monitor.fetch_page_ex("http://8.8.8.8/", max_bytes=4)
+    assert result == ("0123", "", 0, False)
+
+
+def test_read_page_surfaces_truncation_and_limit(monkeypatch):
+    _install(monkeypatch, _FakeResponse(b"a" * 10))
+    result = web_monitor.read_page("http://8.8.8.8/", max_bytes=4)
+    assert result["truncated"] is True
+    assert result["max_bytes"] == 4
+    assert result["content"] == "aaaa"
+    assert result["content_length"] == 4
+
+
+def test_read_handler_marks_truncated_meta(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        web_monitor,
+        "read_page",
+        lambda url, max_length=5000: {"truncated": True, "max_bytes": 4, "content": "x"},
+    )
+    result = web.read({"action": "web_read", "url": "http://8.8.8.8/"}, _policy(tmp_path))
+    assert result.ok is True
+    assert result.meta["untrusted"] is True
+    assert result.meta["truncated"] is True
+    assert result.meta["max_bytes"] == 4
+
+
 def test_fetch_page_follows_redirect(monkeypatch):
     calls = _install(
         monkeypatch,

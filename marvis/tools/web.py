@@ -76,7 +76,11 @@ def _wrap(payload: object, *, action: str) -> ToolResult:
         return err(POLICY_DENIED, message, hint=_BLOCKED_HINT)
     if message:
         return map_core_error(payload, action=action)
-    return ok(payload, untrusted=True)
+    extra = {"untrusted": True}
+    if payload.get("truncated"):
+        extra["truncated"] = True
+        extra["max_bytes"] = payload.get("max_bytes")
+    return ok(payload, **extra)
 
 
 def search(args: dict, policy: Policy) -> ToolResult:

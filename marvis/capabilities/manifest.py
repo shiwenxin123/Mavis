@@ -1,5 +1,6 @@
 """能力清单：从 JSON 加载并校验工具组/动作定义，作为注册表、MCP 与文档的唯一事实来源。"""
 
+import importlib
 import json
 import re
 from dataclasses import dataclass
@@ -116,6 +117,21 @@ def _validate_input_schema(label: str, action: ActionSpec) -> list[str]:
     return errors
 
 
+def _handler_errors(label: str, reference: str) -> list[str]:
+    """在加载清单时解析并校验 ``module:function`` 处理器引用。"""
+    module_name, _, function_name = reference.rpartition(":")
+    try:
+        module = importlib.import_module(module_name)
+    except Exception as exc:  # 任何导入失败都必须变成清单错误，而不是调用期异常
+        return [
+            f"{label}: handler module {module_name!r} is not importable: "
+            f"{type(exc).__name__}: {exc}"
+        ]
+    if not callable(getattr(module, function_name, None)):
+        return [f"{label}: handler {function_name!r} is not callable in {module_name!r}"]
+    return []
+
+
 def _validate_action(label: str, action: ActionSpec, seen_action_ids: set[str]) -> list[str]:
     errors: list[str] = []
     action_label = f"{label} action {action.id!r}"
@@ -148,6 +164,8 @@ def _validate_action(label: str, action: ActionSpec, seen_action_ids: set[str]) 
         errors.append(
             f"{action_label}: handler must look like 'module:function', got {action.handler!r}"
         )
+    else:
+        errors.extend(_handler_errors(action_label, action.handler))
 
     errors.extend(_validate_input_schema(action_label, action))
     return errors

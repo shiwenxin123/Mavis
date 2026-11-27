@@ -1,5 +1,10 @@
 """``marvis_system`` 处理器测试：读取动作、参数校验、clean 只读与 repair 门控。"""
 
+import sys
+
+import pytest
+
+from marvis.capabilities import load_manifest
 from marvis.contracts import INVALID_ARGUMENT, POLICY_DENIED, UNSUPPORTED_PLATFORM
 from marvis.policy import Policy
 from marvis.tools import system
@@ -187,3 +192,33 @@ def test_windows_only_action_rejects_other_platforms(tmp_path):
     )
     assert result.ok is False
     assert result.error.code == UNSUPPORTED_PLATFORM
+
+
+def test_read_actions_advertise_windows_and_linux_only():
+    actions = {
+        action.id: action
+        for group in load_manifest()
+        if group.mcp_name == "marvis_system"
+        for action in group.actions
+    }
+    for action_id in ("info", "network", "processes", "disks"):
+        assert actions[action_id].platforms == ("windows", "linux")
+
+
+@pytest.mark.parametrize(
+    "handler,arguments",
+    [
+        (system.services, {"action": "services", "filter_name": "nomatch"}),
+        (system.clean, {"action": "clean"}),
+        (system.startup, {"action": "startup"}),
+    ],
+)
+@pytest.mark.skipif(sys.platform != "win32", reason="PowerShell only")
+def test_empty_powershell_output_is_empty_items(monkeypatch, tmp_path, handler, arguments):
+    monkeypatch.setattr(
+        system.system_manager, "run_powershell_env", lambda *args, **kwargs: ("", "", 0)
+    )
+    result = handler(arguments, _policy(tmp_path))
+    assert result.ok is True
+    assert result.data == {"items": [], "count": 0, "truncated": False}
+    assert result.meta["untrusted"] is True

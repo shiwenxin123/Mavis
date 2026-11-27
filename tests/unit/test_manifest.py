@@ -129,6 +129,24 @@ def test_rejects_bad_handler(tmp_path):
         load_manifest(p)
 
 
+def test_rejects_unimportable_handler_module(tmp_path):
+    p = _write(
+        tmp_path,
+        _manifest(_group(actions=[_action(handler="marvis.tools.missing_module:run")])),
+    )
+    with pytest.raises(ManifestError, match="not importable"):
+        load_manifest(p)
+
+
+def test_rejects_missing_handler_function(tmp_path):
+    p = _write(
+        tmp_path,
+        _manifest(_group(actions=[_action(handler="marvis.tools.help:missing_function")])),
+    )
+    with pytest.raises(ManifestError, match="not callable"):
+        load_manifest(p)
+
+
 def test_rejects_missing_action_const(tmp_path):
     action = _action()
     del action["input_schema"]["properties"]["action"]

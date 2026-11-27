@@ -81,8 +81,38 @@ def test_redacts_aws_secret_access_key():
 
 
 def test_redacts_space_separated_password():
-    secret = "Q7zX9cV2bN4mK8pL6tR3"
+    secret = "supersecretvalue1"
     output = redact(f"password {secret}")
     assert secret not in output
     assert secret[4:12] not in output
     assert output.startswith("password ")
+
+
+def test_redacts_password_inside_credential_url():
+    secret = "supersecretvalue1"
+    output = redact(f"postgres://appuser:{secret}@db.example.com/app")
+    assert secret not in output
+    assert secret[4:12] not in output
+    assert output.startswith("postgres://appuser:")
+    assert "@db.example.com/app" in output
+
+
+def test_redacts_database_url_assignment():
+    secret = "supersecretvalue1"
+    output = redact(f"DATABASE_URL=postgres://user:{secret}@host/db")
+    assert secret not in output
+    assert secret[4:12] not in output
+
+
+def test_redact_data_masks_dsn_and_uri_keys():
+    secret = "supersecretvalue1"
+    payload = {
+        "DATABASE_URL": f"postgresql://u:{secret}@h/db",
+        "CONNECTION_URI": f"redis://u:{secret}@h:6379/0",
+        "DSN": f"mysql://u:{secret}@h/db",
+        "PATH": "C:\\Windows",
+    }
+    output = redact_data(payload)
+    assert secret not in repr(output)
+    assert secret[4:12] not in repr(output)
+    assert output["PATH"] == "C:\\Windows"

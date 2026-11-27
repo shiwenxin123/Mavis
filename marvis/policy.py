@@ -29,6 +29,15 @@ _UNC_OR_DEVICE_PREFIX = re.compile(r"^(?:\\\\|//)")
 _TOKEN_KEY = secrets.token_bytes(32)
 _TOKEN_LOCK = threading.Lock()
 _USED_TOKENS: set[str] = set()
+_TOKEN_DIGITS_RE = re.compile(r"^[0-9]+$")
+_TOKEN_HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
+
+_POSIX_WRITE_DENY = ("/etc", "/bin", "/sbin", "/usr", "/boot", "/sys", "/proc", "/dev")
+_DARWIN_WRITE_DENY = ("/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/etc")
+
+
+def _platform_name() -> str:
+    return _PLATFORM_NAMES.get(sys.platform, sys.platform)
 
 
 def _dedupe_resolved_roots(candidates: list[Path]) -> tuple[Path, ...]:
@@ -47,8 +56,9 @@ def _dedupe_resolved_roots(candidates: list[Path]) -> tuple[Path, ...]:
     return tuple(roots)
 
 
-def _system_write_deny_roots() -> tuple[Path, ...]:
-    if sys.platform == "win32":
+def _system_write_deny_roots(platform_name: str | None = None) -> tuple[Path, ...]:
+    current = platform_name or _platform_name()
+    if current == "windows":
         candidates = [Path(os.environ.get("SystemRoot", r"C:\Windows"))]
         program_files = os.environ.get("ProgramFiles")
         candidates.append(Path(program_files) if program_files else Path(r"C:\Program Files"))
@@ -58,12 +68,8 @@ def _system_write_deny_roots() -> tuple[Path, ...]:
         program_data = os.environ.get("ProgramData")
         candidates.append(Path(program_data) if program_data else Path(r"C:\ProgramData"))
         return _dedupe_resolved_roots(candidates)
-    return _dedupe_resolved_roots(
-        [
-            Path(path)
-            for path in ("/etc", "/bin", "/sbin", "/usr", "/boot", "/sys", "/proc", "/dev")
-        ]
-    )
+    paths = _DARWIN_WRITE_DENY if current == "darwin" else _POSIX_WRITE_DENY
+    return _dedupe_resolved_roots([Path(path) for path in paths])
 
 
 # 写操作永远不允许落在系统目录内，即使它同时位于某个显式写根中。
@@ -78,10 +84,6 @@ class PolicyError(Exception):
         self.code = code
         self.message = message
         self.hint = hint or message or "operation denied by policy"
-
-
-def _platform_name() -> str:
-    return _PLATFORM_NAMES.get(sys.platform, sys.platform)
 
 
 def _normalize_root(root: Path | str) -> Path:
@@ -214,14 +216,18 @@ class Policy:
                 "path is outside the allowed roots",
                 hint="use a path inside one of the allowed roots",
             )
-        if for_write and any(
-            _is_within(root, target) for root in SYSTEM_WRITE_DENY_ROOTS
-        ):
-            raise PolicyError(
-                POLICY_DENIED,
-                "writing to system directories is not allowed",
-                hint="writing to system directories is not allowed",
+        if for_write:
+            deny_roots = (
+                SYSTEM_WRITE_DENY_ROOTS
+                if self.platform == _platform_name()
+                else _system_write_deny_roots(self.platform)
             )
+            if any(_is_within(root, target) for root in deny_roots):
+                raise PolicyError(
+                    POLICY_DENIED,
+                    "writing to system directories is not allowed",
+                    hint="writing to system directories is not allowed",
+                )
         if for_write and not any(_is_within(root, target) for root in self.write_roots):
             raise PolicyError(
                 POLICY_DENIED,
@@ -286,14 +292,17 @@ class Policy:
                     hint="request a fresh dry-run plan and token",
                 )
             _, expiry_text, nonce, signature = parts
-            try:
-                expiry = int(expiry_text)
-            except ValueError:
+            if not (
+                _TOKEN_DIGITS_RE.match(expiry_text)
+                and _TOKEN_HEX_RE.match(nonce)
+                and _TOKEN_HEX_RE.match(signature)
+            ):
                 raise PolicyError(
                     POLICY_DENIED,
                     "confirm token is malformed",
                     hint="request a fresh dry-run plan and token",
-                ) from None
+                )
+            expiry = int(expiry_text)
             expected = _sign(action_id, expiry_text, nonce, plan)
             if not hmac.compare_digest(expected, signature):
                 raise PolicyError(

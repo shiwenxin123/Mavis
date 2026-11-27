@@ -7,10 +7,10 @@
 import json
 from pathlib import Path
 
-from marvis.contracts import INTERNAL, INVALID_ARGUMENT, NOT_FOUND, ToolResult, err, ok
+from marvis.contracts import INTERNAL, INVALID_ARGUMENT, NOT_FOUND, ToolResult, err, items, ok
 from marvis.core import format_converter
 from marvis.policy import Policy, PolicyError
-from marvis.tools.common import map_core_error
+from marvis.tools.common import map_core_error, preview_or_execute, raise_policy_error
 
 _FORMATS = frozenset({"json", "markdown", "text", "csv"})
 _FORMAT_HINT = "可用格式: json、markdown、text、csv"
@@ -142,6 +142,8 @@ def convert(args: dict, policy: Policy) -> ToolResult:
         return map_core_error({"error": str(exc)}, action="convert")
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+    if isinstance(payload, list):
+        return items(payload, untrusted=True)
     return ok(payload, untrusted=True)
 
 
@@ -152,32 +154,44 @@ def convert_to_file(args: dict, policy: Policy) -> ToolResult:
     output_format, failure = _parse_format(args.get("format"))
     if failure is not None:
         return failure
-
-    try:
-        policy.require_write()
-    except PolicyError as exc:
-        return err(exc.code, exc.message, hint=exc.hint)
-
     output, failure = _resolve(args, policy, "output_path", for_write=True)
     if failure is not None:
         return failure
-
-    try:
-        failure = _existing_file(source)
-        if failure is not None:
-            return failure
-        payload = format_converter.convert(str(source), output_format, None)
-    except ImportError as exc:
-        return map_core_error({"error": str(exc)}, action="convert_to_file")
-    except Exception as exc:  # 处理器不允许异常逃逸
-        return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-
-    failure = _write_payload(payload, output_format, output)
+    failure = _existing_file(source)
     if failure is not None:
         return failure
 
-    try:
-        size = output.stat().st_size
-    except OSError as exc:
-        return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return ok({"output_path": str(output), "format": output_format, "bytes": size})
+    call_args = {
+        **args,
+        "path": str(source),
+        "format": output_format,
+        "output_path": str(output),
+    }
+
+    def preview() -> dict:
+        return {
+            "path": str(source),
+            "output_path": str(output),
+            "format": output_format,
+            "overwrite": output.exists(),
+        }
+
+    def execute() -> dict:
+        try:
+            payload = format_converter.convert(str(source), output_format, None)
+        except ImportError as exc:
+            raise_policy_error(map_core_error({"error": str(exc)}, action="convert_to_file"))
+            raise
+        failure = _write_payload(payload, output_format, output)
+        if failure is not None:
+            raise_policy_error(failure)
+        try:
+            size = output.stat().st_size
+        except OSError as exc:
+            raise_policy_error(err(INTERNAL, f"{type(exc).__name__}: {exc}"))
+            raise
+        return {"output_path": str(output), "format": output_format, "bytes": size}
+
+    return preview_or_execute(
+        "convert_to_file", call_args, policy, preview, execute, meta={"untrusted": True}
+    )

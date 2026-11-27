@@ -118,7 +118,9 @@ def test_unc_and_device_paths_rejected(tmp_path):
         with pytest.raises(PolicyError) as e:
             p.resolve_path(bad)
         assert e.value.code == "POLICY_DENIED"
-        assert e.value.hint
+        # 必须是 UNC/设备路径守卫本身拒绝，而不是后续的根目录检查。
+        assert e.value.message == "UNC and device paths are not allowed"
+        assert e.value.hint == "use a path inside the configured allowed roots"
 
 
 def test_root_itself_is_inside_root(tmp_path):
@@ -160,6 +162,27 @@ def test_malformed_token_rejected(tmp_path):
         with pytest.raises(PolicyError) as e:
             p.consume_confirm_token("rename", {"action": "rename"}, bad)
         assert e.value.code == "POLICY_DENIED"
+
+
+def test_non_ascii_token_is_malformed_not_internal(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    for bad in ("令牌", "v1.1.令牌.令牌", "v1.1.abcdef0123.令牌"):
+        with pytest.raises(PolicyError) as e:
+            p.consume_confirm_token("rename", {"action": "rename"}, bad)
+        assert e.value.code == "POLICY_DENIED"
+        assert e.value.message == "confirm token is malformed"
+
+
+def test_darwin_policy_denies_writes_under_system(tmp_path):
+    root = Path("/")
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(root,), write_roots=(root,))
+    p.platform = "darwin"
+    target = "/System/Library/CoreServices/thing"
+    assert p.resolve_path(target) == Path(target).resolve()
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path(target, for_write=True)
+    assert e.value.code == "POLICY_DENIED"
+    assert "system" in e.value.hint.lower()
 
 
 def test_expired_used_tokens_are_pruned(tmp_path, monkeypatch):

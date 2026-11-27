@@ -16,7 +16,12 @@ from marvis.contracts import (
 )
 from marvis.core import doc_analyzer
 from marvis.policy import Policy, PolicyError
-from marvis.tools.common import map_core_error, read_text_or_error
+from marvis.tools.common import (
+    map_core_error,
+    preview_or_execute,
+    raise_policy_error,
+    read_text_or_error,
+)
 
 _CHART_TYPES = frozenset({"line", "bar", "hist", "pie", "scatter", "auto"})
 _DEFAULT_CHART_TYPE = "auto"
@@ -109,11 +114,6 @@ def analyze_chart(args: dict, policy: Policy) -> ToolResult:
     if failure is not None:
         return failure
 
-    try:
-        policy.require_write()
-    except PolicyError as exc:
-        return err(exc.code, exc.message, hint=exc.hint)
-
     resolved_out, failure = _resolve_path(args, policy, name="output_path", for_write=True)
     if failure is not None:
         return failure
@@ -133,22 +133,40 @@ def analyze_chart(args: dict, policy: Policy) -> ToolResult:
             "columns 必须是字符串数组",
             hint="传入数值列名列表，空数组表示自动选择",
         )
+    if not resolved_in.is_file():
+        return err(
+            NOT_FOUND,
+            f"文件不存在: {resolved_in}",
+            hint="确认路径指向一个已存在的文件",
+        )
 
-    try:
-        if not resolved_in.is_file():
-            return err(
-                NOT_FOUND,
-                f"文件不存在: {resolved_in}",
-                hint="确认路径指向一个已存在的文件",
-            )
+    call_args = {
+        **args,
+        "path": str(resolved_in),
+        "output_path": str(resolved_out),
+        "chart_type": chart_type,
+        "columns": columns,
+    }
+
+    def preview() -> dict:
+        return {
+            "input_path": str(resolved_in),
+            "output_path": str(resolved_out),
+            "chart_type": chart_type,
+            "columns": columns,
+            "overwrite": resolved_out.exists(),
+        }
+
+    def execute() -> dict:
         result = doc_analyzer.generate_chart(
             str(resolved_in), chart_type, str(resolved_out), columns
         )
-    except Exception as exc:  # 处理器不允许异常逃逸
-        return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+        if isinstance(result, dict) and result.get("error"):
+            raise_policy_error(map_core_error(result, action="analyze_chart"))
+        if not isinstance(result, dict):
+            raise_policy_error(err(INTERNAL, "图表生成返回了非预期的结果"))
+        return {"chart_path": result.get("chart_path"), "chart_type": result.get("chart_type")}
 
-    if isinstance(result, dict) and result.get("error"):
-        return map_core_error(result, action="analyze_chart")
-    if not isinstance(result, dict):
-        return err(INTERNAL, "图表生成返回了非预期的结果")
-    return ok({"chart_path": result.get("chart_path"), "chart_type": result.get("chart_type")})
+    return preview_or_execute(
+        "analyze_chart", call_args, policy, preview, execute, meta={"untrusted": True}
+    )

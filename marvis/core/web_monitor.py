@@ -127,19 +127,30 @@ def _redirect_target(
     return target, None
 
 
-def _read_body(response, max_bytes: int, deadline: float) -> tuple[bytes, Optional[str]]:
-    """分块读取响应体，最多 ``max_bytes`` 字节；超过总时限返回超时错误。"""
+def _read_body(
+    response, max_bytes: int, deadline: float
+) -> tuple[bytes, Optional[str], bool]:
+    """分块读取响应体，最多 ``max_bytes`` 字节；超过总时限返回超时错误。
+
+    第三个返回值表示响应体在 ``max_bytes`` 处被截断（还有未读取的数据）。
+    """
     chunks: list[bytes] = []
     remaining = max(0, max_bytes)
     while remaining > 0:
         if _monotonic() >= deadline:
-            return b"", "请求超时: 已超过总时限"
+            return b"", "请求超时: 已超过总时限", False
         chunk = response.read(min(_CHUNK_SIZE, remaining))
         if not chunk:
             break
         chunks.append(chunk)
         remaining -= len(chunk)
-    return b"".join(chunks), None
+    truncated = False
+    if remaining == 0:
+        try:
+            truncated = bool(response.read(1))
+        except (OSError, http.client.HTTPException):
+            truncated = False
+    return b"".join(chunks), None, truncated
 
 
 def fetch_page(
@@ -152,13 +163,21 @@ def fetch_page(
     https→http 降级。``timeout`` 是整次抓取的总时限：各跳共享预算，响应体按
     64 KiB 分块读取并在超时后中止。全程不使用 shell，任何失败都返回三元组。
     """
+    text, error, rc, _ = fetch_page_ex(url, timeout=timeout, max_bytes=max_bytes)
+    return text, error, rc
+
+
+def fetch_page_ex(
+    url: str, timeout: int = 15, max_bytes: int = 5_000_000
+) -> tuple[str, str, int, bool]:
+    """:func:`fetch_page` 的完整版本，额外返回响应体是否在 ``max_bytes`` 处被截断。"""
     deadline = _monotonic() + timeout
     current = url
     redirects = 0
     while True:
         problem = _target_problem(current)
         if problem is not None:
-            return "", problem, -1
+            return "", problem, -1, False
         budget = max(1.0, deadline - _monotonic())
         try:
             request = urllib.request.Request(current, headers={"User-Agent": _USER_AGENT})
@@ -169,36 +188,36 @@ def fetch_page(
                         current, response.headers.get("Location"), redirects
                     )
                     if problem is not None:
-                        return "", problem, -1
+                        return "", problem, -1, False
                     current, redirects = target, redirects + 1
                     continue
                 charset = response.headers.get_content_charset() or "utf-8"
-                body, timeout_error = _read_body(response, max_bytes, deadline)
+                body, timeout_error, truncated = _read_body(response, max_bytes, deadline)
                 if timeout_error is not None:
-                    return "", timeout_error, -1
+                    return "", timeout_error, -1, False
                 try:
                     text = body.decode(charset, errors="replace")
                 except LookupError:  # 服务端声明的字符集无法识别时回退 UTF-8
                     text = body.decode("utf-8", errors="replace")
-                return text, "", 0
+                return text, "", 0, truncated
         except urllib.error.HTTPError as exc:
             # 自定义 redirect_request 返回 None 时，3xx 会以 HTTPError 抛出。
             if exc.code in _REDIRECT_CODES:
                 location = exc.headers.get("Location") if exc.headers is not None else None
                 target, problem = _redirect_target(current, location, redirects)
                 if problem is not None:
-                    return "", problem, -1
+                    return "", problem, -1, False
                 current, redirects = target, redirects + 1
                 continue
-            return "", f"HTTP {exc.code}: {exc.reason}", -1
+            return "", f"HTTP {exc.code}: {exc.reason}", -1, False
         except urllib.error.URLError as exc:
-            return "", f"请求失败: {exc.reason}", -1
+            return "", f"请求失败: {exc.reason}", -1, False
         except TimeoutError as exc:
-            return "", f"请求超时: {exc}", -1
+            return "", f"请求超时: {exc}", -1, False
         except http.client.HTTPException as exc:
-            return "", f"HTTP 响应异常: {type(exc).__name__}: {exc}", -1
+            return "", f"HTTP 响应异常: {type(exc).__name__}: {exc}", -1, False
         except (ValueError, TypeError, OSError) as exc:
-            return "", f"请求失败: {exc}", -1
+            return "", f"请求失败: {exc}", -1, False
 
 
 def extract_text(html: str) -> str:
@@ -270,11 +289,13 @@ def search_web(query: str, count: int = 10) -> dict:
     return {"query": query, "results": results[:count]}
 
 
-def monitor_page(url: str, keyword: Optional[str] = None) -> dict:
+def monitor_page(
+    url: str, keyword: Optional[str] = None, max_bytes: int = 5_000_000
+) -> dict:
     """监控页面变化，可选关键词检测"""
     ensure_snapshot_dir()
 
-    html, err, rc = fetch_page(url)
+    html, err, rc, truncated = fetch_page_ex(url, max_bytes=max_bytes)
     if rc != 0 or not html:
         return {"error": f"抓取失败: {err}"}
 
@@ -312,6 +333,9 @@ def monitor_page(url: str, keyword: Optional[str] = None) -> dict:
         "current_hash": current_hash,
         "text_preview": text[:500] if text else "",
     }
+    if truncated:
+        result["truncated"] = True
+        result["max_bytes"] = max_bytes
 
     if keyword:
         kw_lower = keyword.lower()
@@ -327,9 +351,9 @@ def monitor_page(url: str, keyword: Optional[str] = None) -> dict:
     return result
 
 
-def read_page(url: str, max_length: int = 5000) -> dict:
+def read_page(url: str, max_length: int = 5000, max_bytes: int = 5_000_000) -> dict:
     """读取网页正文内容"""
-    html, err, rc = fetch_page(url)
+    html, err, rc, truncated = fetch_page_ex(url, max_bytes=max_bytes)
     if rc != 0 or not html:
         return {"error": f"抓取失败: {err}"}
 
@@ -337,7 +361,7 @@ def read_page(url: str, max_length: int = 5000) -> dict:
     meta = extract_meta(html)
     links = extract_links(html, url)
 
-    return {
+    result = {
         "url": url,
         "title": meta.get("title", ""),
         "description": meta.get("description", ""),
@@ -346,3 +370,7 @@ def read_page(url: str, max_length: int = 5000) -> dict:
         "link_count": len(links),
         "links_sample": links[:10],
     }
+    if truncated:
+        result["truncated"] = True
+        result["max_bytes"] = max_bytes
+    return result

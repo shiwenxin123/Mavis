@@ -243,6 +243,15 @@
                   "description": "数值列名"
                 },
                 "default": []
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "为 true 时仅预览输入输出路径并返回确认令牌",
+                "default": true
+              },
+              "confirm_token": {
+                "type": "string",
+                "description": "执行时必填，取自同一 dry-run 返回的 confirm_token"
               }
             }
           }
@@ -311,6 +320,15 @@
               "output_path": {
                 "type": "string",
                 "description": "转换结果输出路径，必须位于写根内"
+              },
+              "dry_run": {
+                "type": "boolean",
+                "description": "为 true 时仅预览输入输出路径并返回确认令牌",
+                "default": true
+              },
+              "confirm_token": {
+                "type": "string",
+                "description": "执行时必填，取自同一 dry-run 返回的 confirm_token"
               }
             }
           }

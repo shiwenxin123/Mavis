@@ -1,5 +1,9 @@
 """``marvis_files`` 处理器测试：只读分析、dry-run 预览与一次性确认令牌。"""
 
+import os
+
+import pytest
+
 from marvis.contracts import DEPENDENCY_MISSING, NOT_FOUND, POLICY_DENIED
 from marvis.policy import Policy
 from marvis.tools.files import (
@@ -17,6 +21,13 @@ def _policy(root):
     return Policy.from_env(cwd=str(root), allowed_roots=(root,), write_roots=(root,))
 
 
+def _symlink_file(link, target):
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create a file symlink on this platform: {exc}")
+
+
 def _rename_args(root, **overrides):
     args = {"action": "rename", "root": str(root), "pattern": "lowercase"}
     args.update(overrides)
@@ -28,6 +39,7 @@ def test_dry_run_does_not_rename(tmp_path):
     f.write_text("x", encoding="utf-8")
     r = rename(_rename_args(tmp_path), _policy(tmp_path))
     assert r.ok and r.meta["dry_run"] is True
+    assert r.meta["untrusted"] is True
     assert r.data["items"][0]["new_name"] == "a.txt"
     assert r.data["count"] == 1
     assert r.data["truncated"] is False
@@ -37,6 +49,16 @@ def test_dry_run_does_not_rename(tmp_path):
 def test_execute_requires_token(tmp_path):
     (tmp_path / "A.TXT").write_text("x", encoding="utf-8")
     r = rename(_rename_args(tmp_path, dry_run=False), _policy(tmp_path))
+    assert r.ok is False and r.error.code == POLICY_DENIED
+    assert r.error.hint
+
+
+def test_non_ascii_token_is_policy_denied_not_internal(tmp_path):
+    (tmp_path / "A.TXT").write_text("x", encoding="utf-8")
+    r = rename(
+        _rename_args(tmp_path, dry_run=False, confirm_token="v1.令牌.令牌.令牌"),
+        _policy(tmp_path),
+    )
     assert r.ok is False and r.error.code == POLICY_DENIED
     assert r.error.hint
 
@@ -136,6 +158,7 @@ def test_compress_previews_or_reports_dependency(tmp_path):
     r = compress({"action": "compress", "root": str(tmp_path)}, _policy(tmp_path))
     if r.ok:
         assert r.meta["dry_run"] is True and r.meta["confirm_token"]
+        assert r.meta["untrusted"] is True
         assert r.data["items"] == []
         assert r.data["count"] == 0
         assert r.data["truncated"] is False
@@ -148,8 +171,176 @@ def test_encoding_previews_or_reports_dependency(tmp_path):
     r = encoding({"action": "encoding", "root": str(tmp_path)}, _policy(tmp_path))
     if r.ok:
         assert r.meta["dry_run"] is True and r.meta["confirm_token"]
+        assert r.meta["untrusted"] is True
         assert r.data["items"][0]["name"] == "note.md"
         assert r.data["count"] == 1
         assert r.data["truncated"] is False
     else:
         assert r.error.code == DEPENDENCY_MISSING
+
+
+def test_analyze_excludes_symlink_outside_root(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "inside.txt").write_text("x", encoding="utf-8")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x", encoding="utf-8")
+    _symlink_file(root / "link.txt", outside)
+
+    r = analyze({"action": "analyze", "root": str(root)}, _policy(root))
+    assert r.ok is True
+    assert r.data["file_count"] == 1
+    assert r.meta["skipped_outside_links"] >= 1
+
+
+def test_duplicates_does_not_hash_symlink_outside_root(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "a.txt").write_text("same", encoding="utf-8")
+    outside = tmp_path / "b.txt"
+    outside.write_text("same", encoding="utf-8")
+    _symlink_file(root / "link.txt", outside)
+
+    r = duplicates({"action": "duplicates", "root": str(root)}, _policy(root))
+    assert r.ok is True
+    assert r.data["count"] == 0
+    assert r.meta["skipped_outside_links"] >= 1
+
+
+def test_rename_preview_skips_symlink_outside_root(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "A.TXT").write_text("x", encoding="utf-8")
+    outside = tmp_path / "B.TXT"
+    outside.write_text("x", encoding="utf-8")
+    _symlink_file(root / "B.TXT", outside)
+
+    r = rename(_rename_args(root), _policy(root))
+    assert r.ok is True
+    assert [item["original"] for item in r.data["items"]] == ["A.TXT"]
+    assert outside.exists()
+    assert r.meta["skipped_outside_links"] >= 1
+
+
+def test_compress_preview_skips_symlink_outside_root(tmp_path):
+    image = pytest.importorskip("PIL.Image")
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside.png"
+    image.new("RGB", (8, 8), color=(1, 2, 3)).save(outside)
+    _symlink_file(root / "link.png", outside)
+
+    r = compress({"action": "compress", "root": str(root)}, _policy(root))
+    assert r.ok is True
+    assert r.data["items"] == []
+    assert r.meta["skipped_outside_links"] >= 1
+    assert outside.is_file()
+
+
+def test_compress_execute_with_token_shrinks_image(tmp_path):
+    image = pytest.importorskip("PIL.Image")
+    root = tmp_path / "root"
+    root.mkdir()
+    target = root / "photo.jpg"
+    noisy = image.effect_noise((200, 200), 64).convert("RGB")
+    noisy.save(target, quality=95)
+    size_before = target.stat().st_size
+
+    args = {"action": "compress", "root": str(root), "quality": 10}
+    policy = _policy(root)
+    preview = compress(args, policy)
+    assert preview.ok is True and preview.meta["dry_run"] is True
+    assert preview.meta["untrusted"] is True
+    assert target.stat().st_size == size_before
+
+    executed = compress(
+        {**args, "dry_run": False, "confirm_token": preview.meta["confirm_token"]},
+        policy,
+    )
+    assert executed.ok is True
+    assert executed.meta["dry_run"] is False
+    assert target.stat().st_size < size_before
+
+    replay = compress(
+        {**args, "dry_run": False, "confirm_token": preview.meta["confirm_token"]},
+        policy,
+    )
+    assert replay.ok is False and replay.error.code == POLICY_DENIED
+
+
+def test_merge_pdf_preview_marks_untrusted(tmp_path):
+    (tmp_path / "a.pdf").write_bytes(b"%PDF-1.4")
+    r = merge_pdf(
+        {
+            "action": "merge_pdf",
+            "root": str(tmp_path),
+            "output_path": str(tmp_path / "out.pdf"),
+        },
+        _policy(tmp_path),
+    )
+    assert r.ok is True and r.meta["dry_run"] is True
+    assert r.meta["untrusted"] is True
+    assert r.data["inputs"] == [str((tmp_path / "a.pdf").resolve())]
+
+
+def test_merge_pdf_execute_with_token(tmp_path):
+    pytest.importorskip("pikepdf")
+    pytest.importorskip("pypdf")
+    from pypdf import PdfWriter
+
+    for name in ("a.pdf", "b.pdf"):
+        writer = PdfWriter()
+        writer.add_blank_page(width=72, height=72)
+        with (tmp_path / name).open("wb") as handle:
+            writer.write(handle)
+
+    output = tmp_path / "merged.pdf"
+    args = {
+        "action": "merge_pdf",
+        "root": str(tmp_path),
+        "output_path": str(output),
+    }
+    policy = _policy(tmp_path)
+    preview = merge_pdf(args, policy)
+    assert preview.ok is True and not output.exists()
+
+    executed = merge_pdf(
+        {**args, "dry_run": False, "confirm_token": preview.meta["confirm_token"]},
+        policy,
+    )
+    assert executed.ok is True
+    assert output.is_file() and executed.data["merged_count"] == 2
+
+    replay = merge_pdf(
+        {**args, "dry_run": False, "confirm_token": preview.meta["confirm_token"]},
+        policy,
+    )
+    assert replay.ok is False and replay.error.code == POLICY_DENIED
+
+
+def test_encoding_execute_with_token(tmp_path):
+    pytest.importorskip("chardet")
+    root = tmp_path / "root"
+    root.mkdir()
+    text = "这是用于编码检测的中文文本，重复一些内容以便 chardet 正确识别编码。" * 4
+    target = root / "note.txt"
+    target.write_bytes(text.encode("gbk"))
+
+    args = {"action": "encoding", "root": str(root), "target_encoding": "utf-8"}
+    policy = _policy(root)
+    preview = encoding(args, policy)
+    assert preview.ok is True and preview.meta["dry_run"] is True
+    assert target.read_bytes() == text.encode("gbk")
+
+    executed = encoding(
+        {**args, "dry_run": False, "confirm_token": preview.meta["confirm_token"]},
+        policy,
+    )
+    assert executed.ok is True
+    assert target.read_text(encoding="utf-8") == text
+
+    replay = encoding(
+        {**args, "dry_run": False, "confirm_token": preview.meta["confirm_token"]},
+        policy,
+    )
+    assert replay.ok is False and replay.error.code == POLICY_DENIED

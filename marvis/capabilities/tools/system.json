@@ -12,7 +12,7 @@
           "title": "系统信息",
           "summary": "返回操作系统、CPU、内存、GPU 与磁盘信息",
           "risk": "read",
-          "platforms": ["windows", "linux", "darwin"],
+          "platforms": ["windows", "linux"],
           "handler": "marvis.tools.system:info",
           "input_schema": {
             "type": "object",
@@ -30,7 +30,7 @@
           "title": "网络接口",
           "summary": "返回网络接口、IP、网关与 DNS 信息",
           "risk": "read",
-          "platforms": ["windows", "linux", "darwin"],
+          "platforms": ["windows", "linux"],
           "handler": "marvis.tools.system:network",
           "input_schema": {
             "type": "object",
@@ -48,7 +48,7 @@
           "title": "进程列表",
           "summary": "按 CPU、内存或名称排序返回进程列表",
           "risk": "read",
-          "platforms": ["windows", "linux", "darwin"],
+          "platforms": ["windows", "linux"],
           "handler": "marvis.tools.system:processes",
           "input_schema": {
             "type": "object",
@@ -105,7 +105,7 @@
           "title": "磁盘使用",
           "summary": "返回各磁盘的总量、已用、可用与使用率",
           "risk": "read",
-          "platforms": ["windows", "linux", "darwin"],
+          "platforms": ["windows", "linux"],
           "handler": "marvis.tools.system:disks",
           "input_schema": {
             "type": "object",

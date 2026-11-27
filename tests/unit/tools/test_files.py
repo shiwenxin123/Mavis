@@ -1,6 +1,8 @@
 """``marvis_files`` 处理器测试：只读分析、dry-run 预览与一次性确认令牌。"""
 
 import os
+import subprocess
+import sys
 
 import pytest
 
@@ -26,6 +28,20 @@ def _symlink_file(link, target):
         os.symlink(target, link)
     except (OSError, NotImplementedError) as exc:
         pytest.skip(f"cannot create a file symlink on this platform: {exc}")
+
+
+def _make_directory_link(link, target):
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                check=True,
+                capture_output=True,
+            )
+        else:
+            link.symlink_to(target, target_is_directory=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        pytest.skip(f"cannot create a directory link on this platform: {exc}")
 
 
 def _rename_args(root, **overrides):
@@ -132,6 +148,19 @@ def test_empty_dirs_returns_string_items(tmp_path):
     assert r.data["count"] == 1
     assert r.data["items"][0].endswith("empty")
     assert r.meta["untrusted"] is True
+
+
+def test_empty_dirs_skips_junction_outside_root(tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "inner_empty").mkdir(parents=True)
+    root = tmp_path / "root"
+    root.mkdir()
+    _make_directory_link(root / "junction", outside)
+
+    r = empty_dirs({"action": "empty_dirs", "root": str(root)}, _policy(root))
+    assert r.ok is True
+    assert r.data["count"] == 0
+    assert r.meta["skipped_outside_links"] >= 1
 
 
 def test_analyze_returns_summary_as_untrusted(tmp_path):

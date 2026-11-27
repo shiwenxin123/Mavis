@@ -110,14 +110,13 @@ def find_files(
             ".idea", ".vs", ".BIN", "System Volume Information",
         }
 
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     root_depth = len(os.path.normpath(root).split(os.sep))
 
     for dirpath, dirnames, filenames in os.walk(root):
-        # 跳过目录
-        dirnames[:] = [
-            d for d in dirnames if d not in skip_dirs
-        ]
+        # 跳过黑名单目录与逃出根目录的链接
+        scan.prune(dirpath, dirnames, skip_dirs)
 
         # 深度限制
         if max_depth is not None:
@@ -125,7 +124,8 @@ def find_files(
             if current_depth >= max_depth:
                 dirnames[:] = []
 
-        for f in filenames:
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             # 扩展名过滤
             if ext and not f.lower().endswith(ext.lower()):
                 continue
@@ -133,12 +133,11 @@ def find_files(
             if pattern and pattern.lower() not in f.lower():
                 continue
 
-            full = os.path.join(dirpath, f)
             results.append(full)
             if len(results) >= limit:
-                return results
+                return scan.finish(results)
 
-    return results
+    return scan.finish(results)
 
 
 def safe_read(

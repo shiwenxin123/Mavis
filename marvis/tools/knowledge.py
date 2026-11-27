@@ -60,7 +60,11 @@ def knowledge_gallery(args: dict, policy: Policy) -> ToolResult:
         gallery = knowledge_base.build_image_gallery(str(root), max_images)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return items(gallery, untrusted=True)
+    return items(
+        gallery,
+        untrusted=True,
+        skipped_outside_links=getattr(gallery, "skipped_outside_links", 0),
+    )
 
 
 def knowledge_library(args: dict, policy: Policy) -> ToolResult:
@@ -75,7 +79,11 @@ def knowledge_library(args: dict, policy: Policy) -> ToolResult:
         library = knowledge_base.build_doc_library(str(root), max_files)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return items(library, untrusted=True)
+    return items(
+        library,
+        untrusted=True,
+        skipped_outside_links=getattr(library, "skipped_outside_links", 0),
+    )
 
 
 def knowledge_search(args: dict, policy: Policy) -> ToolResult:
@@ -104,4 +112,8 @@ def knowledge_search(args: dict, policy: Policy) -> ToolResult:
             matches = knowledge_base.search_library(index, keyword=keyword)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return items(matches, untrusted=True)
+    return items(
+        matches,
+        untrusted=True,
+        skipped_outside_links=getattr(index, "skipped_outside_links", 0),
+    )

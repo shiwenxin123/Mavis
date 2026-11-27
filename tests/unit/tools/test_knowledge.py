@@ -1,6 +1,9 @@
 """``marvis_knowledge`` 处理器测试：图库、文档库与检索结果形状。"""
 
+import os
 from pathlib import Path
+
+import pytest
 
 from marvis.contracts import INVALID_ARGUMENT, NOT_FOUND, POLICY_DENIED
 from marvis.policy import Policy
@@ -12,6 +15,13 @@ FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 
 def _policy(root):
     return Policy.from_env(cwd=str(root), allowed_roots=(root,), write_roots=(root,))
+
+
+def _symlink_file(link, target):
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create a file symlink on this platform: {exc}")
 
 
 def test_gallery_returns_items_for_fixtures():
@@ -43,6 +53,36 @@ def test_empty_directory_is_empty_items_not_error(tmp_path):
     assert r.ok is True
     assert r.data["count"] == 0 and r.data["items"] == []
     assert r.meta["untrusted"] is True
+
+
+def test_gallery_does_not_index_linked_image_outside_root(tmp_path):
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"\x89PNG\r\n\x1a\n")
+    root = tmp_path / "root"
+    root.mkdir()
+    _symlink_file(root / "linked.png", outside)
+
+    r = knowledge_gallery(
+        {"action": "knowledge_gallery", "root": str(root)}, _policy(root)
+    )
+    assert r.ok is True
+    assert r.data["count"] == 0
+    assert r.meta["skipped_outside_links"] >= 1
+
+
+def test_library_does_not_index_linked_doc_outside_root(tmp_path):
+    outside = tmp_path / "outside.pdf"
+    outside.write_bytes(b"%PDF-1.4")
+    root = tmp_path / "root"
+    root.mkdir()
+    _symlink_file(root / "linked.pdf", outside)
+
+    r = knowledge_library(
+        {"action": "knowledge_library", "root": str(root)}, _policy(root)
+    )
+    assert r.ok is True
+    assert r.data["count"] == 0
+    assert r.meta["skipped_outside_links"] >= 1
 
 
 def test_search_images_by_keyword():

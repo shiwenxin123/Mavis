@@ -138,18 +138,22 @@ def find_temp_files(files: list[dict]) -> list[dict]:
     return [f for f in files if f["ext"] in EXT_TEMP]
 
 
-def find_empty_dirs(root: str) -> list[str]:
-    """查找空目录"""
-    empty = []
-    for dirpath, dirnames, filenames in os.walk(root, topdown=False):
-        if not dirnames and not filenames:
-            rel = os.path.relpath(dirpath, root)
-            if rel == ".":
-                continue
-            if any(skip in dirpath for skip in SKIP_DIRS):
-                continue
-            empty.append(dirpath)
-    return empty
+def find_empty_dirs(root: str) -> ScanList:
+    """查找空目录；逃出根目录的链接不会被遍历，也不会让父目录显得非空。"""
+    scan = RootScan(root)
+    empty = ScanList()
+    for dirpath, dirnames, filenames in os.walk(root):
+        has_entries = bool(dirnames) or bool(filenames)
+        scan.prune(dirpath, dirnames)
+        if has_entries:
+            continue
+        rel = os.path.relpath(dirpath, root)
+        if rel == ".":
+            continue
+        if any(skip in dirpath for skip in SKIP_DIRS):
+            continue
+        empty.append(dirpath)
+    return scan.finish(empty)
 
 
 def organize_summary(root: str, max_depth: Optional[int] = None) -> dict:

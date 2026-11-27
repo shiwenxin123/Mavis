@@ -9,6 +9,8 @@
 
 ## 1. 验收命令
 
+以下为**验收基线（`b7ad90f` 时点）**的真实输出；最终修复轮之后的当前状态见第 5 节。
+
 ```powershell
 python -m pytest -q
 python -m ruff check marvis tests
@@ -61,6 +63,8 @@ SMOKE OK
 
 ## 3. 安全测试套件
 
+以下为**验收基线（`b7ad90f` 时点）**的结果：
+
 | 命令 | 实际结果 | 说明 |
 |------|----------|------|
 | `python -m pytest tests/security -q` | `35 passed, 1 skipped` | 默认安全回归全绿 |
@@ -107,3 +111,10 @@ SMOKE OK
 第一阶段验收通过：测试全绿、lint 干净、版本与工具数符合预期、CLI 可用、
 真实 stdio MCP 握手与 `marvis_help` 调用成功、14 个工具与 14 个能力组一致。
 未完成项均属第二/三阶段范围。
+
+**当前状态（最终修复轮完成后的 HEAD，即“验收基线”之后的修复提交）**：
+`python -m pytest -q` → `515 passed, 5 skipped`；
+`python -m pytest tests/security -q` → `36 passed, 1 skipped`；
+`python -m ruff check marvis tests` → `All checks passed`。
+跳过项为 opt-in 的真 PowerShell 测试、POSIX-only 测试、非 Windows 子集，以及本机缺少
+`pikepdf`/`chardet` 时按命名原因跳过的两个写操作执行测试。

@@ -12,6 +12,8 @@ import os
 from datetime import datetime
 from typing import Optional
 
+from marvis.utils.fs import RootScan, ScanList
+
 
 def _get_exif_data(image_path: str) -> dict:
     """提取图片 EXIF 信息"""
@@ -93,17 +95,17 @@ DOC_EXTS = {".pdf", ".doc", ".docx", ".txt", ".md", ".ppt", ".pptx", ".xls", ".x
 SKIP_DIRS = {".git", "node_modules", "$RECYCLE.BIN", "System Volume Information"}
 
 
-def build_image_gallery(root: str, max_images: int = 500) -> list[dict]:
-    """扫描目录构建 AI 图库索引"""
-    gallery = []
+def build_image_gallery(root: str, max_images: int = 500) -> ScanList:
+    """扫描目录构建 AI 图库索引；逃出根目录的链接不会被索引。"""
+    gallery = ScanList()
+    scan = RootScan(root)
     count = 0
 
     for dirpath, dirnames, filenames in os.walk(root):
-        if any(skip in dirpath for skip in SKIP_DIRS):
-            continue
-        for f in filenames:
+        scan.prune(dirpath, dirnames, SKIP_DIRS)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             if os.path.splitext(f)[1].lower() in IMAGE_EXTS:
-                full = os.path.join(dirpath, f)
                 try:
                     st = os.stat(full)
                     exif = _get_exif_data(full)
@@ -121,24 +123,24 @@ def build_image_gallery(root: str, max_images: int = 500) -> list[dict]:
                     gallery.append(entry)
                     count += 1
                     if count >= max_images:
-                        return gallery
+                        return scan.finish(gallery)
                 except (PermissionError, OSError):
                     continue
-    return gallery
+    return scan.finish(gallery)
 
 
-def build_doc_library(root: str, max_files: int = 500) -> list[dict]:
-    """扫描目录构建文档库索引"""
-    library = []
+def build_doc_library(root: str, max_files: int = 500) -> ScanList:
+    """扫描目录构建文档库索引；逃出根目录的链接不会被索引。"""
+    library = ScanList()
+    scan = RootScan(root)
     count = 0
 
     for dirpath, dirnames, filenames in os.walk(root):
-        if any(skip in dirpath for skip in SKIP_DIRS.union({"__pycache__"})):
-            continue
-        for f in filenames:
+        scan.prune(dirpath, dirnames, SKIP_DIRS.union({"__pycache__"}))
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             ext = os.path.splitext(f)[1].lower()
             if ext in DOC_EXTS:
-                full = os.path.join(dirpath, f)
                 try:
                     st = os.stat(full)
                     entry = {
@@ -155,10 +157,10 @@ def build_doc_library(root: str, max_files: int = 500) -> list[dict]:
                     library.append(entry)
                     count += 1
                     if count >= max_files:
-                        return library
+                        return scan.finish(library)
                 except (PermissionError, OSError):
                     continue
-    return library
+    return scan.finish(library)
 
 
 def _classify_doc(ext: str) -> str:

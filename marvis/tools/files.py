@@ -152,7 +152,11 @@ def empty_dirs(args: dict, policy: Policy) -> ToolResult:
         result = file_organizer.find_empty_dirs(str(resolved))
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return items([str(path) for path in result], untrusted=True)
+    return items(
+        [str(path) for path in result],
+        untrusted=True,
+        skipped_outside_links=getattr(result, "skipped_outside_links", 0),
+    )
 
 
 def rename(args: dict, policy: Policy) -> ToolResult:

@@ -70,6 +70,17 @@ def _as_list(value: object) -> list:
     return []
 
 
+def _error_entry(value: object) -> dict | None:
+    """识别核心层以 dict 或单元素列表表示的错误。"""
+    if isinstance(value, dict) and value.get("error"):
+        return value
+    if isinstance(value, list) and len(value) == 1:
+        entry = value[0]
+        if isinstance(entry, dict) and entry.get("error"):
+            return entry
+    return None
+
+
 def sensitive_files(args: dict, policy: Policy) -> ToolResult:
     failure = _guard(policy, _ALL_PLATFORMS)
     if failure is not None:
@@ -92,14 +103,19 @@ def open_ports(args: dict, policy: Policy) -> ToolResult:
         return failure
     try:
         value = security_audit.check_open_ports()
-    except Exception as exc:  # 核心实现依赖 PowerShell
-        if policy.platform != "windows":
+    except Exception as exc:  # 核心实现依赖 PowerShell 或 lsof
+        return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+
+    error = _error_entry(value)
+    if error is not None:
+        message = str(error.get("error") or "")
+        if message == security_audit.PROBE_UNAVAILABLE_MESSAGE:
             return err(
                 UNSUPPORTED_PLATFORM,
-                "端口审计当前仅实现了 Windows/PowerShell 查询",
-                hint="在 Windows 上运行该动作",
+                message,
+                hint="安装 lsof，或在带有 /proc 的 Linux 上运行",
             )
-        return err(INTERNAL, f"{type(exc).__name__}: {exc}")
+        return map_core_error(error, action="open_ports")
     return items(redact_data(_as_list(value)), untrusted=True)
 
 
@@ -148,7 +164,10 @@ def full(args: dict, policy: Policy) -> ToolResult:
         return failure
     try:
         ports = security_audit.check_open_ports()
-    except Exception:  # 非 Windows 没有 PowerShell 实现，跳过该子项
-        ports = []
+    except Exception as exc:  # 保留失败信息，不伪造成“没有监听端口”
+        ports = {"error": f"{type(exc).__name__}: {exc}"}
+    error = _error_entry(ports)
+    if error is not None:
+        ports = error
     value = {"sensitive_files": findings, "open_ports": ports}
     return ok(redact_data(value), untrusted=True)

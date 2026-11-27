@@ -8,10 +8,12 @@ Marvis 安全巡检 — 敏感文件扫描、端口检查、账户审计、防�
     )
 """
 
+import ipaddress
 import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from typing import Optional
 
@@ -118,9 +120,150 @@ def _assess_port_risk(port: int, address: str) -> dict:
     return {"level": "低", "reason": "未知服务"}
 
 
-def check_open_ports() -> list[dict]:
-    """检查本机监听端口"""
-    out, _, _ = _run_ps("Get-NetTCPConnection -State Listen | Select-Object LocalAddress, LocalPort, OwningProcess | Sort-Object LocalPort | ConvertTo-Json")
+PROC_NET_DIR = "/proc/net"
+PROBE_UNAVAILABLE_MESSAGE = "当前平台没有可用的端口探测工具（lsof）"
+
+
+def _decode_proc_address(raw: str, *, ipv6: bool) -> tuple[str, int]:
+    """把 ``/proc/net/tcp`` 的 ``HEXADDR:HEXPORT`` 解码为 (地址, 端口)。
+
+    内核按 32 位小端字分组存储地址：IPv4 反转 4 个字节；IPv6 每 8 个十六进制字符
+    为一组、组内反转后再拼接。
+    """
+    address_hex, port_hex = raw.split(":")
+    port = int(port_hex, 16)
+    address_bytes = bytes.fromhex(address_hex)
+    if ipv6:
+        if len(address_bytes) != 16:
+            raise ValueError("invalid IPv6 address length")
+        network_bytes = b"".join(address_bytes[i : i + 4][::-1] for i in range(0, 16, 4))
+        return str(ipaddress.IPv6Address(network_bytes)), port
+    if len(address_bytes) != 4:
+        raise ValueError("invalid IPv4 address length")
+    return str(ipaddress.IPv4Address(bytes(reversed(address_bytes)))), port
+
+
+def _parse_proc_net(path: str, *, ipv6: bool) -> Optional[list[dict]]:
+    """解析一个 ``/proc/net/tcp[6]`` 文件；文件不可读时返回 ``None``。"""
+    entries: list[dict] = []
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+            next(fh, None)  # 跳过表头
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 4 or parts[3] != "0A":  # 0A = LISTEN
+                    continue
+                try:
+                    address, port = _decode_proc_address(parts[1], ipv6=ipv6)
+                except (ValueError, OSError):
+                    continue
+                entries.append(
+                    {
+                        "address": address,
+                        "port": port,
+                        "pid": 0,
+                        "process": "",
+                        "risk": _assess_port_risk(port, address),
+                    }
+                )
+    except OSError:
+        return None
+    return entries
+
+
+def _dedupe_ports(entries: list[dict]) -> list[dict]:
+    """按 (address, port) 去重并按端口排序。"""
+    seen: set[tuple[str, int]] = set()
+    result: list[dict] = []
+    for entry in sorted(entries, key=lambda item: (item["port"], item["address"])):
+        key = (entry["address"], entry["port"])
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(entry)
+    return result
+
+
+def _linux_open_ports(proc_dir: Optional[str] = None) -> list[dict]:
+    """从 ``/proc/net/tcp[6]`` 读取监听端口；两个文件都不可读时返回错误字典。"""
+    base = proc_dir if proc_dir is not None else PROC_NET_DIR
+    entries: list[dict] = []
+    found = False
+    for name, ipv6 in (("tcp", False), ("tcp6", True)):
+        parsed = _parse_proc_net(os.path.join(base, name), ipv6=ipv6)
+        if parsed is not None:
+            found = True
+            entries.extend(parsed)
+    if not found:
+        return [{"error": f"无法读取 {base}/tcp 或 tcp6"}]
+    return _dedupe_ports(entries)
+
+
+def _parse_lsof_name(name: str, pid: int, process: str) -> Optional[dict]:
+    host, separator, port_text = name.rpartition(":")
+    if not separator:
+        return None
+    try:
+        port = int(port_text)
+    except ValueError:
+        return None
+    address = host.strip("[]") or "*"
+    return {
+        "address": address,
+        "port": port,
+        "pid": pid,
+        "process": process,
+        "risk": _assess_port_risk(port, address),
+    }
+
+
+def _parse_lsof_output(output: str) -> list[dict]:
+    """解析 ``lsof -Fpcn`` 的字段记录。"""
+    entries: list[dict] = []
+    pid = 0
+    process = ""
+    for line in output.splitlines():
+        if not line:
+            continue
+        tag, value = line[0], line[1:]
+        if tag == "p":
+            try:
+                pid = int(value)
+            except ValueError:
+                pid = 0
+        elif tag == "c":
+            process = value
+        elif tag == "n":
+            entry = _parse_lsof_name(value, pid, process)
+            if entry is not None:
+                entries.append(entry)
+    return _dedupe_ports(entries)
+
+
+def _lsof_open_ports() -> list[dict]:
+    """Darwin 等无 ``/proc`` 的平台使用 lsof；工具缺失或失败时返回错误字典。"""
+    try:
+        result = subprocess.run(
+            ["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+    except FileNotFoundError:
+        return [{"error": PROBE_UNAVAILABLE_MESSAGE}]
+    except Exception as exc:
+        return [{"error": f"lsof 执行失败: {exc}"}]
+    if result.returncode != 0:
+        return [{"error": result.stderr.strip() or f"lsof 退出码 {result.returncode}"}]
+    return _parse_lsof_output(result.stdout)
+
+
+def _windows_open_ports() -> list[dict]:
+    """Windows 监听端口查询（原有 PowerShell 实现）。"""
+    out, err, rc = _run_ps("Get-NetTCPConnection -State Listen | Select-Object LocalAddress, LocalPort, OwningProcess | Sort-Object LocalPort | ConvertTo-Json")
+    if rc != 0:
+        return [{"error": err or "无法查询监听端口"}]
     if not out:
         return []
     try:
@@ -150,8 +293,21 @@ def check_open_ports() -> list[dict]:
                            "pid": pid, "process": proc_name, "risk": risk})
         return result
     except json.JSONDecodeError:
-        return []
+        return [{"error": "无法解析端口查询结果"}]
 
+
+def check_open_ports() -> list[dict]:
+    """检查本机监听端口。
+
+    优先读取 ``/proc/net``（Linux 与测试可注入的目录），其次走 Windows PowerShell，
+    最后尝试 Darwin 的 lsof。探针不可用时返回单元素错误字典，绝不把失败当成
+    “没有监听端口”。
+    """
+    if os.path.isdir(PROC_NET_DIR):
+        return _linux_open_ports()
+    if sys.platform == "win32":
+        return _windows_open_ports()
+    return _lsof_open_ports()
 
 def check_user_accounts() -> list[dict]:
     """检查本地用户账户"""

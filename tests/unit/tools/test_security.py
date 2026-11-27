@@ -4,7 +4,7 @@ import platform
 
 import pytest
 
-from marvis.contracts import UNSUPPORTED_PLATFORM
+from marvis.contracts import INTERNAL, UNSUPPORTED_PLATFORM
 from marvis.policy import Policy
 from marvis.tools import security
 
@@ -79,6 +79,57 @@ def test_full_on_windows_redacts(monkeypatch, tmp_path):
     )
     assert result.ok is True
     assert secret not in repr(result.data)
+
+
+def test_open_ports_maps_dict_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        security.security_audit, "check_open_ports", lambda: {"error": "boom"}
+    )
+    result = security.open_ports(
+        {"action": "open_ports"}, _policy(tmp_path, platform_name="windows")
+    )
+    assert result.ok is False
+    assert result.error.code == INTERNAL
+    assert "boom" in result.error.message
+
+
+def test_open_ports_maps_single_list_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        security.security_audit, "check_open_ports", lambda: [{"error": "boom"}]
+    )
+    result = security.open_ports(
+        {"action": "open_ports"}, _policy(tmp_path, platform_name="windows")
+    )
+    assert result.ok is False
+    assert result.error.code == INTERNAL
+
+
+def test_open_ports_reports_unavailable_probe(monkeypatch, tmp_path):
+    message = security.security_audit.PROBE_UNAVAILABLE_MESSAGE
+    monkeypatch.setattr(
+        security.security_audit, "check_open_ports", lambda: [{"error": message}]
+    )
+    result = security.open_ports(
+        {"action": "open_ports"}, _policy(tmp_path, platform_name="darwin")
+    )
+    assert result.ok is False
+    assert result.error.code == UNSUPPORTED_PLATFORM
+    assert result.error.hint
+
+
+def test_full_passes_through_open_ports_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        security.security_audit, "check_sensitive_files", lambda root: []
+    )
+    monkeypatch.setattr(
+        security.security_audit, "check_open_ports", lambda: [{"error": "boom"}]
+    )
+    result = security.full(
+        {"action": "full", "root": str(tmp_path)},
+        _policy(tmp_path, platform_name="linux"),
+    )
+    assert result.ok is True
+    assert result.data["open_ports"] == {"error": "boom"}
 
 
 @pytest.mark.parametrize("handler", [security.users, security.firewall])

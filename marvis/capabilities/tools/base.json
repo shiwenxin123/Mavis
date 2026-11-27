@@ -1,0 +1,75 @@
+{
+  "version": 3,
+  "groups": [
+    {
+      "group": "search",
+      "mcp_name": "marvis_search",
+      "title": "文件搜索",
+      "summary": "按名称、内容、大小、时间或正则搜索文件",
+      "actions": [
+        {
+          "id": "search",
+          "title": "搜索文件",
+          "summary": "在指定根目录下搜索文件",
+          "risk": "read",
+          "platforms": ["windows", "linux", "darwin"],
+          "handler": "marvis.tools.search:search",
+          "input_schema": {
+            "type": "object",
+            "required": ["action", "root"],
+            "properties": {
+              "action": {
+                "const": "search",
+                "description": "动作名"
+              },
+              "root": {
+                "type": "string",
+                "description": "搜索根目录"
+              },
+              "keyword": {
+                "type": "string",
+                "description": "文件名关键词"
+              },
+              "ext": {
+                "type": "string",
+                "description": "扩展名过滤，如 \".py\""
+              },
+              "limit": {
+                "type": "integer",
+                "description": "返回结果上限",
+                "default": 50,
+                "minimum": 1,
+                "maximum": 500
+              },
+              "mode": {
+                "type": "string",
+                "description": "搜索模式",
+                "enum": ["name", "content", "size", "time", "regex"],
+                "default": "name"
+              },
+              "pattern": {
+                "type": "string",
+                "description": "正则表达式，regex 模式下必填"
+              },
+              "min_size_mb": {
+                "type": "number",
+                "description": "文件大小下限（MB）",
+                "default": 0
+              },
+              "max_size_mb": {
+                "type": "number",
+                "description": "文件大小上限（MB），0 表示不限",
+                "default": 0
+              },
+              "days": {
+                "type": "integer",
+                "description": "按修改时间过滤的天数，0 表示不限",
+                "default": 0
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

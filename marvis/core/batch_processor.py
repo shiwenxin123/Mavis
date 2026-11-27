@@ -7,8 +7,6 @@ Marvis 批量文件处理 — 重命名、图片压缩、PDF合并、编码转�
 
 import os
 import re
-import subprocess
-import tempfile
 import zipfile
 from datetime import datetime
 from typing import Optional
@@ -119,7 +117,7 @@ def compress_images(
 def merge_pdfs(root: str, output_path: str) -> dict:
     """合并目录下所有 PDF"""
     try:
-        import pdfplumber
+        import pdfplumber  # noqa: F401
     except ImportError:
         return {"error": "需要安装 pdfplumber: pip install pdfplumber"}
 

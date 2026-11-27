@@ -18,7 +18,6 @@ Marvis CLI — 命令行入口。
 """
 
 import json
-import sys
 
 
 def main():
@@ -225,7 +224,7 @@ def _dispatch(args):
             params = json.loads(args.params) if args.params else None
             result = run_workflow(args.name, params)
         else:
-            result = {"error": f"请使用 list/run/templates"}
+            result = {"error": "请使用 list/run/templates"}
         _output(result, args)
 
     elif cmd == "convert":

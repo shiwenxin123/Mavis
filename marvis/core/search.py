@@ -6,10 +6,10 @@ Marvis 智能文件搜索 — 按文件名/内容/大小/时间/正则搜索本�
 
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 
-from marvis.utils.fs import file_metadata, format_size
+from marvis.utils.fs import file_metadata
 from marvis.utils.config import MarvisConfig
 
 SKIP_DIRS = {

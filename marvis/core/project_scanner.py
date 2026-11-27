@@ -9,7 +9,6 @@ import json
 import os
 from collections import defaultdict
 from datetime import datetime
-from typing import Optional
 
 SKIP_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", ".idea", ".vs",

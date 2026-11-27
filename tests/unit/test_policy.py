@@ -1,0 +1,225 @@
+"""策略层测试：路径边界、平台、执行门控与确认令牌。"""
+
+import os
+import sys
+import time
+
+import pytest
+
+import marvis.policy as policy_module
+from marvis.policy import TOKEN_TTL_SECONDS, Policy, PolicyError
+
+
+def test_rejects_traversal_outside_roots(tmp_path):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    p = Policy.from_env(cwd=str(root), allowed_roots=(root,), write_roots=(root,))
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path(str(root / ".." / ".." / "Windows" / "System32"))
+    assert e.value.code == "POLICY_DENIED"
+    assert e.value.hint
+
+
+def test_allows_path_inside_root(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    assert p.resolve_path(str(tmp_path / "a.txt")) == (tmp_path / "a.txt").resolve()
+
+
+def test_write_root_enforced(tmp_path):
+    read_root = tmp_path / "read"
+    write_root = tmp_path / "write"
+    read_root.mkdir()
+    write_root.mkdir()
+    p = Policy.from_env(
+        cwd=str(write_root), allowed_roots=(read_root, write_root), write_roots=(write_root,)
+    )
+    p.resolve_path(str(read_root / "x"))  # 读允许
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path(str(read_root / "x"), for_write=True)
+    assert e.value.code == "POLICY_DENIED"
+    assert e.value.hint
+
+
+def test_platform_denied(monkeypatch):
+    p = Policy.from_env()
+    with pytest.raises(PolicyError) as e:
+        p.check_platform(("plan9",))
+    assert e.value.code == "UNSUPPORTED_PLATFORM"
+    assert e.value.hint
+
+
+def test_confirm_token_roundtrip_and_one_time(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    plan = {"action": "rename", "root": str(tmp_path)}
+    token = p.make_confirm_token("rename", plan)
+    p.consume_confirm_token("rename", plan, token)
+    with pytest.raises(PolicyError) as e:
+        p.consume_confirm_token("rename", plan, token)  # 重放
+    assert e.value.code == "POLICY_DENIED"
+    assert e.value.hint
+
+
+def test_confirm_token_rejects_tampered_plan(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    plan = {"action": "rename", "pattern": "lowercase"}
+    token = p.make_confirm_token("rename", plan)
+    with pytest.raises(PolicyError) as e:
+        p.consume_confirm_token("rename", {"action": "rename", "pattern": "clean"}, token)
+    assert e.value.code == "POLICY_DENIED"
+    assert e.value.hint
+
+
+def test_confirm_token_bound_to_action(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    plan = {"action": "rename"}
+    token = p.make_confirm_token("rename", plan)
+    with pytest.raises(PolicyError) as e:
+        p.consume_confirm_token("delete", plan, token)
+    assert e.value.code == "POLICY_DENIED"
+
+
+def test_empty_and_whitespace_path_rejected(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    for bad in ("", "   ", "\t\n"):
+        with pytest.raises(PolicyError) as e:
+            p.resolve_path(bad)
+        assert e.value.code == "INVALID_ARGUMENT"
+        assert e.value.hint
+
+
+def test_unc_and_device_paths_rejected(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    for bad in (
+        r"\\server\share\file.txt",
+        r"\\?\C:\Temp\file.txt",
+        r"\\.\PhysicalDrive0",
+        "//server/share/file.txt",
+        "//?/C:/Temp/file.txt",
+        r" \\?\C:\Temp\file.txt",
+        r" \\.\PhysicalDrive0",
+        "  //?/C:/Temp/file.txt",
+    ):
+        with pytest.raises(PolicyError) as e:
+            p.resolve_path(bad)
+        assert e.value.code == "POLICY_DENIED"
+        assert e.value.hint
+
+
+def test_root_itself_is_inside_root(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    assert p.resolve_path(str(tmp_path)) == tmp_path.resolve()
+    assert p.resolve_path(str(tmp_path), for_write=True) == tmp_path.resolve()
+
+
+def test_sibling_prefix_is_not_inside_root(tmp_path):
+    root = tmp_path / "Work"
+    sibling = tmp_path / "Workshop"
+    root.mkdir()
+    sibling.mkdir()
+    p = Policy.from_env(cwd=str(root), allowed_roots=(root,), write_roots=(root,))
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path(str(sibling))
+    assert e.value.code == "POLICY_DENIED"
+
+
+def test_token_ttl_is_five_minutes():
+    assert TOKEN_TTL_SECONDS == 300
+
+
+def test_token_expires_after_ttl(tmp_path, monkeypatch):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    plan = {"action": "rename"}
+    token = p.make_confirm_token("rename", plan)
+    real_time = time.time
+    monkeypatch.setattr(policy_module.time, "time", lambda: real_time() + TOKEN_TTL_SECONDS + 1)
+    with pytest.raises(PolicyError) as e:
+        p.consume_confirm_token("rename", plan, token)
+    assert e.value.code == "POLICY_DENIED"
+    assert e.value.hint
+
+
+def test_malformed_token_rejected(tmp_path):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    for bad in ("", "garbage", "v1.1.2", "v2.1.2.3"):
+        with pytest.raises(PolicyError) as e:
+            p.consume_confirm_token("rename", {"action": "rename"}, bad)
+        assert e.value.code == "POLICY_DENIED"
+
+
+def test_expired_used_tokens_are_pruned(tmp_path, monkeypatch):
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    old_plan = {"action": "rename", "n": 1}
+    old_token = p.make_confirm_token("rename", old_plan)
+    p.consume_confirm_token("rename", old_plan, old_token)
+    assert old_token in policy_module._USED_TOKENS
+    real_time = time.time
+    monkeypatch.setattr(policy_module.time, "time", lambda: real_time() + TOKEN_TTL_SECONDS + 10)
+    try:
+        new_plan = {"action": "rename", "n": 2}
+        new_token = p.make_confirm_token("rename", new_plan)
+        p.consume_confirm_token("rename", new_plan, new_token)
+        assert old_token not in policy_module._USED_TOKENS
+    finally:
+        policy_module._USED_TOKENS.clear()
+
+
+def test_gates_default(monkeypatch, tmp_path):
+    for name in ("MARVIS_ALLOW_WRITE", "MARVIS_ALLOW_EXEC", "MARVIS_ALLOW_NETWORK"):
+        monkeypatch.delenv(name, raising=False)
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    p.require_write()  # 默认允许写
+    p.require_network()  # 默认允许网络
+    with pytest.raises(PolicyError) as e:
+        p.require_exec()  # 默认禁止执行
+    assert e.value.code == "POLICY_DENIED"
+    assert e.value.hint
+
+
+def test_gate_env_parsing(monkeypatch, tmp_path):
+    monkeypatch.setenv("MARVIS_ALLOW_WRITE", "0")
+    monkeypatch.setenv("MARVIS_ALLOW_EXEC", "1")
+    monkeypatch.setenv("MARVIS_ALLOW_NETWORK", "0")
+    p = Policy.from_env(cwd=str(tmp_path), allowed_roots=(tmp_path,), write_roots=(tmp_path,))
+    with pytest.raises(PolicyError) as e:
+        p.require_write()
+    assert e.value.code == "POLICY_DENIED"
+    with pytest.raises(PolicyError) as e:
+        p.require_network()
+    assert e.value.code == "POLICY_DENIED"
+    p.require_exec()
+
+
+def test_roots_from_env(monkeypatch, tmp_path):
+    read_root = tmp_path / "read"
+    write_root = tmp_path / "write"
+    read_root.mkdir()
+    write_root.mkdir()
+    monkeypatch.setenv(
+        "MARVIS_ALLOWED_ROOTS", os.pathsep.join([str(read_root), str(write_root)])
+    )
+    monkeypatch.setenv("MARVIS_WRITE_ROOTS", str(write_root))
+    p = Policy.from_env(cwd=str(tmp_path))
+    p.resolve_path(str(read_root / "x"))
+    with pytest.raises(PolicyError):
+        p.resolve_path(str(read_root / "x"), for_write=True)
+
+
+def test_explicit_roots_beat_env(monkeypatch, tmp_path):
+    explicit = tmp_path / "explicit"
+    other = tmp_path / "other"
+    explicit.mkdir()
+    other.mkdir()
+    monkeypatch.setenv("MARVIS_ALLOWED_ROOTS", str(other))
+    monkeypatch.setenv("MARVIS_WRITE_ROOTS", str(other))
+    p = Policy.from_env(cwd=str(explicit), allowed_roots=(explicit,), write_roots=(explicit,))
+    assert p.resolve_path(str(explicit / "x")) == (explicit / "x").resolve()
+    with pytest.raises(PolicyError) as e:
+        p.resolve_path(str(other / "x"))
+    assert e.value.code == "POLICY_DENIED"
+
+
+def test_platform_name_mapping():
+    expected = {"win32": "windows", "linux": "linux", "darwin": "darwin"}.get(
+        sys.platform, sys.platform
+    )
+    assert Policy.from_env().platform == expected

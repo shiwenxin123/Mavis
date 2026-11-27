@@ -52,7 +52,7 @@ dev = [
 
 [project.scripts]
 marvis = "marvis.cli:main"
-marvis-mcp = "marvis.mcp.server:main"
+marvis-mcp = "marvis.mcp.server:run"
 
 [tool.setuptools.packages.find]
 where = ["."]

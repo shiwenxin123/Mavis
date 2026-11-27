@@ -85,6 +85,7 @@ def main():
     p_wf.add_argument("action", choices=["list", "run", "templates", "create", "delete"])
     p_wf.add_argument("--name", "-n")
     p_wf.add_argument("--params")
+    p_wf.add_argument("--steps", help="工作流步骤（JSON 数组）")
     p_wf.add_argument("--json", action="store_true")
 
     # convert
@@ -215,7 +216,9 @@ def _dispatch(args):
         _output(result, args)
 
     elif cmd == "workflow":
-        from marvis.core.workflow import list_workflows, run_workflow, builtin_templates
+        from marvis.core.workflow import (
+            builtin_templates, create_workflow, delete_workflow, list_workflows, run_workflow,
+        )
         if args.action == "list":
             result = {"workflows": list_workflows()}
         elif args.action == "templates":
@@ -223,8 +226,29 @@ def _dispatch(args):
         elif args.action == "run":
             params = json.loads(args.params) if args.params else None
             result = run_workflow(args.name, params)
+        elif args.action == "create":
+            if not args.name:
+                _output({"error": "需要 --name"}, args)
+                return
+            if args.steps is None:
+                _output({"error": "需要 --steps（JSON 数组）"}, args)
+                return
+            try:
+                steps = json.loads(args.steps)
+            except (json.JSONDecodeError, TypeError):
+                _output({"error": f"--steps 不是合法 JSON: {args.steps}"}, args)
+                return
+            if not isinstance(steps, list):
+                _output({"error": "--steps 必须是 JSON 数组"}, args)
+                return
+            result = create_workflow(args.name, steps)
+        elif args.action == "delete":
+            if not args.name:
+                _output({"error": "需要 --name"}, args)
+                return
+            result = {"deleted": delete_workflow(args.name)}
         else:
-            result = {"error": "请使用 list/run/templates"}
+            result = {"error": "请使用 list/run/templates/create/delete"}
         _output(result, args)
 
     elif cmd == "convert":
@@ -295,7 +319,7 @@ def _dispatch(args):
 
 
 def _output(result, args):
-    """输出结果"""
+    """输出结果：``--json`` 统一打印 JSON，否则按 dict/list/str 分别美化。"""
     if hasattr(args, "json") and args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     else:
@@ -306,18 +330,6 @@ def _output(result, args):
                 print(json.dumps(item, ensure_ascii=False, default=str))
         else:
             print(result)
-
-
-def _output(result, args):
-    """输出字符串结果（系统命令类）"""
-    if hasattr(args, "json") and args.json:
-        try:
-            data = json.loads(result) if isinstance(result, str) else result
-            print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
-        except (json.JSONDecodeError, TypeError):
-            print(result)
-    else:
-        print(result)
 
 
 if __name__ == "__main__":

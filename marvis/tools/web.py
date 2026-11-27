@@ -12,6 +12,9 @@ from marvis.policy import Policy, PolicyError
 from marvis.tools.common import map_core_error
 
 _BLOCKED_HINT = "只能访问公网 http/https 地址，且不允许自动跳转到内网"
+_COUNT_MIN = 1
+_COUNT_MAX = 50
+_COUNT_DEFAULT = 10
 
 
 def _require_network(policy: Policy) -> ToolResult | None:
@@ -31,6 +34,31 @@ def _required(args: dict, name: str) -> tuple[str | None, ToolResult | None]:
             hint=f"传入字符串 {name}",
         )
     return value, None
+
+
+def _count(value: object) -> tuple[int | None, ToolResult | None]:
+    """把 count 归一化为整数并限制在 1..50，非整数或越界一律拒绝。"""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None, err(
+            INVALID_ARGUMENT,
+            "count 必须是 1..50 的整数",
+            hint=f"省略时默认 {_COUNT_DEFAULT}",
+        )
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None, err(
+            INVALID_ARGUMENT,
+            "count 必须是 1..50 的整数",
+            hint=f"省略时默认 {_COUNT_DEFAULT}",
+        )
+    if not _COUNT_MIN <= number <= _COUNT_MAX:
+        return None, err(
+            INVALID_ARGUMENT,
+            f"count 必须是 {_COUNT_MIN}..{_COUNT_MAX} 的整数",
+            hint=f"省略时默认 {_COUNT_DEFAULT}",
+        )
+    return number, None
 
 
 def _invoke(core_fn, *args, **kwargs) -> tuple[object | None, ToolResult | None]:
@@ -58,7 +86,10 @@ def search(args: dict, policy: Policy) -> ToolResult:
     query, failure = _required(args, "query")
     if failure is not None:
         return failure
-    payload, failure = _invoke(web_monitor.search_web, query, args.get("count", 10))
+    count, failure = _count(args.get("count", _COUNT_DEFAULT))
+    if failure is not None:
+        return failure
+    payload, failure = _invoke(web_monitor.search_web, query, count)
     if failure is not None:
         return failure
     return _wrap(payload, action="search")

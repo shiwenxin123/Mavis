@@ -5,6 +5,7 @@
 """
 
 import email.message
+import http.client
 import inspect
 import os
 import urllib.error
@@ -42,17 +43,36 @@ class _FakeResponse:
 
     def __init__(self, body=b"", *, status=200, headers=None):
         self._body = body
+        self._pos = 0
         self.status = status
         self.headers = headers if headers is not None else _headers()
 
     def read(self, amount=None):
-        return self._body if amount is None else self._body[:amount]
+        if amount is None:
+            data = self._body[self._pos:]
+        else:
+            data = self._body[self._pos:self._pos + amount]
+        self._pos += len(data)
+        return data
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc_info):
         return False
+
+
+class _DripResponse(_FakeResponse):
+    """每次 ``read`` 都返回同一小块且永不结束，用于验证总时限中止。"""
+
+    def __init__(self, chunk, *, status=200):
+        super().__init__(b"", status=status)
+        self._chunk = chunk
+        self.reads = 0
+
+    def read(self, amount=None):
+        self.reads += 1
+        return self._chunk
 
 
 def _forbidden_open(*args, **kwargs):
@@ -121,6 +141,11 @@ def test_validate_url_rejects_malformed_ipv6():
     assert web_monitor._validate_url("http://[zz]/")
 
 
+def test_validate_url_rejects_invalid_ports():
+    assert web_monitor._validate_url("http://8.8.8.8:abc/")
+    assert web_monitor._validate_url("http://8.8.8.8:70000/")
+
+
 def test_validate_url_allows_public_http_targets():
     assert web_monitor._validate_url("http://8.8.8.8/") is None
     assert web_monitor._validate_url("https://8.8.8.8/path?q=1") is None
@@ -133,10 +158,13 @@ def test_validate_url_allows_public_http_targets():
         "10.0.0.1",
         "192.168.1.1",
         "169.254.169.254",
+        "100.64.0.1",
+        "100.100.100.200",
         "0.0.0.0",
         "224.0.0.1",
         "240.0.0.1",
         "::1",
+        "fe80::1",
     ],
 )
 def test_assert_public_host_rejects_non_public_literals(host):
@@ -236,6 +264,71 @@ def test_fetch_page_reports_value_error(monkeypatch):
     text, error, rc = web_monitor.fetch_page("http://8.8.8.8/")
     assert (text, rc) == ("", -1)
     assert "请求失败" in error
+
+
+@pytest.mark.parametrize("url", ["http://8.8.8.8:abc/", "http://8.8.8.8:70000/"])
+def test_fetch_page_rejects_invalid_port_without_io(monkeypatch, url):
+    monkeypatch.setattr(web_monitor, "_OPEN", _forbidden_open)
+    result = web_monitor.fetch_page(url)
+    assert result[0] == ""
+    assert result[2] == -1
+    assert web_monitor.BLOCKED_TARGET_MARKER in result[1]
+
+
+def test_fetch_page_reports_bad_status_line(monkeypatch):
+    _install(monkeypatch, http.client.BadStatusLine("garbage status line"))
+    text, error, rc = web_monitor.fetch_page("http://8.8.8.8/")
+    assert (text, rc) == ("", -1)
+    assert "HTTP 响应异常" in error
+    assert "BadStatusLine" in error
+
+
+def test_fetch_page_reports_incomplete_read(monkeypatch):
+    _install(monkeypatch, http.client.IncompleteRead(b"partial", 10))
+    text, error, rc = web_monitor.fetch_page("http://8.8.8.8/")
+    assert (text, rc) == ("", -1)
+    assert "HTTP 响应异常" in error
+
+
+def test_fetch_page_rejects_malformed_redirect_location(monkeypatch):
+    calls = _install(monkeypatch, _redirect("http://[::1"))
+    text, error, rc = web_monitor.fetch_page("http://8.8.8.8/")
+    assert (text, rc) == ("", -1)
+    assert "重定向目标不合法" in error
+    assert calls == ["http://8.8.8.8/"]
+
+
+def test_fetch_page_aborts_when_total_deadline_passes(monkeypatch):
+    now = [0.0]
+
+    def clock():
+        now[0] += 4.0
+        return now[0]
+
+    monkeypatch.setattr(web_monitor, "_monotonic", clock)
+    response = _DripResponse(b"x" * 1024)
+    _install(monkeypatch, response)
+    text, error, rc = web_monitor.fetch_page("http://8.8.8.8/", timeout=15)
+    assert (text, rc) == ("", -1)
+    assert "超时" in error
+    assert response.reads >= 1
+
+
+def test_fetch_page_reads_large_body_in_chunks(monkeypatch):
+    body = b"a" * (web_monitor._CHUNK_SIZE + 10)
+    response = _FakeResponse(body)
+    _install(monkeypatch, response)
+    text, error, rc = web_monitor.fetch_page("http://8.8.8.8/")
+    assert (error, rc) == ("", 0)
+    assert len(text) == len(body)
+
+
+def test_fetch_page_rejects_https_downgrade(monkeypatch):
+    calls = _install(monkeypatch, _redirect("http://8.8.8.8/next"))
+    text, error, rc = web_monitor.fetch_page("https://8.8.8.8/start")
+    assert (text, rc) == ("", -1)
+    assert web_monitor.BLOCKED_TARGET_MARKER in error
+    assert calls == ["https://8.8.8.8/start"]
 
 
 def test_command_injection_payload_is_inert(monkeypatch):
@@ -385,6 +478,36 @@ def test_search_returns_untrusted_payload(monkeypatch, tmp_path):
     assert result.meta["untrusted"] is True
 
 
+def test_search_coerces_count(monkeypatch, tmp_path):
+    seen = []
+
+    def fake_search(query, count=10):
+        seen.append(count)
+        return {"query": query, "results": []}
+
+    monkeypatch.setattr(web_monitor, "search_web", fake_search)
+    result = web.search(
+        {"action": "web_search", "query": "mavis", "count": "5"},
+        _policy(tmp_path),
+    )
+    assert result.ok is True
+    assert seen == [5]
+
+
+def test_search_rejects_invalid_count(monkeypatch, tmp_path):
+    called = []
+    monkeypatch.setattr(web_monitor, "search_web", lambda *a, **k: called.append(True))
+    policy = _policy(tmp_path)
+    for bad in ("abc", True, 0, 51, [], 1.5):
+        result = web.search(
+            {"action": "web_search", "query": "mavis", "count": bad},
+            policy,
+        )
+        assert result.ok is False
+        assert result.error.code == INVALID_ARGUMENT
+    assert called == []
+
+
 def test_read_returns_untrusted_payload(monkeypatch, tmp_path):
     payload = {"url": "http://8.8.8.8/", "title": "t", "content": "c"}
     monkeypatch.setattr(web_monitor, "read_page", lambda url, max_length=5000: payload)
@@ -464,6 +587,16 @@ def test_read_rejects_non_public_targets(monkeypatch, tmp_path, url):
 def test_read_rejects_redirect_to_private_host(monkeypatch, tmp_path):
     _install(monkeypatch, _redirect("http://127.0.0.1/"))
     result = web.read({"action": "web_read", "url": "http://8.8.8.8/start"}, _policy(tmp_path))
+    assert result.ok is False
+    assert result.error.code == POLICY_DENIED
+
+
+def test_read_rejects_https_downgrade(monkeypatch, tmp_path):
+    _install(monkeypatch, _redirect("http://8.8.8.8/next"))
+    result = web.read(
+        {"action": "web_read", "url": "https://8.8.8.8/start"},
+        _policy(tmp_path),
+    )
     assert result.ok is False
     assert result.error.code == POLICY_DENIED
 

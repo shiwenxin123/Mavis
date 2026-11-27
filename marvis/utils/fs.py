@@ -5,7 +5,62 @@
 import os
 import stat
 from datetime import datetime
-from typing import Optional
+from typing import Iterator, Optional
+
+
+class ScanList(list):
+    """递归扫描结果列表，额外记录被跳过的越界链接数量。"""
+
+    skipped_outside_links = 0
+
+
+def _is_within_real(root_real: str, path_real: str) -> bool:
+    """比较 realpath 后 ``path`` 是否位于 ``root`` 内（不同盘符视为越界）。"""
+    try:
+        common = os.path.normcase(os.path.commonpath([root_real, path_real]))
+    except ValueError:
+        return False
+    return common == os.path.normcase(root_real)
+
+
+class RootScan:
+    """递归扫描的共享越界防护：任何解析后逃出 ``root`` 的条目一律跳过。
+
+    与 ``security_audit._is_within_real`` 使用同一条规则：比较 ``os.path.realpath``。
+    ``os.walk`` 默认不跟随符号链接目录，但 Windows junction 会被当作真实目录，
+    因此在遍历入口先剪枝目录名，再对每个文件路径复核。被跳过的条目计入
+    ``skipped_outside_links``，由处理器写入 ``meta``。
+    """
+
+    def __init__(self, root: str) -> None:
+        self.root = os.path.realpath(root)
+        self.skipped_outside_links = 0
+
+    def contains(self, path: str) -> bool:
+        inside = _is_within_real(self.root, os.path.realpath(path))
+        if not inside:
+            self.skipped_outside_links += 1
+        return inside
+
+    def prune(self, dirpath: str, dirnames: list[str], skip_dirs: set[str] | None = None) -> None:
+        """原地移除应跳过的子目录名（黑名单目录与越界链接）。"""
+        skip = skip_dirs or set()
+        dirnames[:] = [
+            name
+            for name in dirnames
+            if name not in skip and self.contains(os.path.join(dirpath, name))
+        ]
+
+    def files(self, dirpath: str, filenames: list[str]) -> Iterator[str]:
+        """产出位于根内的文件绝对路径；越界链接被跳过并计数。"""
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            if self.contains(full):
+                yield full
+
+    def finish(self, results: ScanList) -> ScanList:
+        results.skipped_outside_links = self.skipped_outside_links
+        return results
 
 
 def format_size(size_bytes: int) -> str:

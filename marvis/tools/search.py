@@ -54,4 +54,5 @@ def search(args: dict, policy: Policy) -> ToolResult:
         truncated=count > len(results),
         mode=result.get("mode", mode),
         untrusted=True,
+        skipped_outside_links=result.get("skipped_outside_links", 0),
     )

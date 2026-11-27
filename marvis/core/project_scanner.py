@@ -10,6 +10,8 @@ import os
 from collections import defaultdict
 from datetime import datetime
 
+from marvis.utils.fs import RootScan
+
 SKIP_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", ".idea", ".vs",
     "$RECYCLE.BIN", "dist", "build", ".next", ".nuxt", "target", ".tox",
@@ -70,16 +72,18 @@ def scan_project(root: str, max_depth: int = 5) -> dict:
         "dependencies": {},
         "suggestions": [],
     }
+    scan = RootScan(root)
 
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        scan.prune(dirpath, dirnames)
         rel_depth = os.path.relpath(dirpath, root).count(os.sep)
         if rel_depth >= max_depth:
             dirnames.clear()
             continue
 
-        for f in filenames:
-            full = os.path.join(dirpath, f)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             try:
                 st = os.stat(full)
                 ext = os.path.splitext(f)[1].lower()
@@ -102,15 +106,17 @@ def scan_project(root: str, max_depth: int = 5) -> dict:
 
     result["dependencies"] = parse_dependencies(root)
     result["suggestions"] = generate_suggestions(result)
+    result["skipped_outside_links"] = scan.skipped_outside_links
     return result
 
 
 def parse_dependencies(root: str) -> dict[str, list | dict]:
     """解析项目依赖"""
     deps: dict = {}
+    scan = RootScan(root)
 
     pkg_json = os.path.join(root, "package.json")
-    if os.path.isfile(pkg_json):
+    if os.path.isfile(pkg_json) and scan.contains(pkg_json):
         try:
             with open(pkg_json, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -121,7 +127,7 @@ def parse_dependencies(root: str) -> dict[str, list | dict]:
             pass
 
     req_txt = os.path.join(root, "requirements.txt")
-    if os.path.isfile(req_txt):
+    if os.path.isfile(req_txt) and scan.contains(req_txt):
         try:
             with open(req_txt, "r", encoding="utf-8") as f:
                 lines = [
@@ -133,7 +139,7 @@ def parse_dependencies(root: str) -> dict[str, list | dict]:
             pass
 
     go_mod = os.path.join(root, "go.mod")
-    if os.path.isfile(go_mod):
+    if os.path.isfile(go_mod) and scan.contains(go_mod):
         try:
             with open(go_mod, "r", encoding="utf-8") as f:
                 lines = [

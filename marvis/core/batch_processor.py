@@ -11,7 +11,7 @@ import zipfile
 from datetime import datetime
 from typing import Optional
 
-from marvis.utils.fs import format_size
+from marvis.utils.fs import RootScan, ScanList, format_size
 
 
 def batch_rename(
@@ -21,12 +21,14 @@ def batch_rename(
     ext: Optional[str] = None,
 ) -> list[dict]:
     """批量重命名文件。模式: date-prefix, lowercase, sequential, clean"""
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     for dirpath, dirnames, filenames in os.walk(root):
-        for f in filenames:
+        scan.prune(dirpath, dirnames)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             if ext and not f.lower().endswith(ext.lower()):
                 continue
-            full = os.path.join(dirpath, f)
             if not os.path.isfile(full):
                 continue
 
@@ -66,7 +68,7 @@ def batch_rename(
                 except OSError as e:
                     entry["status"] = f"failed: {e}"
             results.append(entry)
-    return results
+    return scan.finish(results)
 
 
 def compress_images(
@@ -83,12 +85,14 @@ def compress_images(
     if ext:
         image_exts = {ext} & image_exts
 
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     for dirpath, dirnames, filenames in os.walk(root):
-        for f in filenames:
+        scan.prune(dirpath, dirnames)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             if os.path.splitext(f)[1].lower() not in image_exts:
                 continue
-            full = os.path.join(dirpath, f)
             try:
                 img = Image.open(full)
                 orig_size = os.path.getsize(full)
@@ -111,7 +115,7 @@ def compress_images(
                 results.append(entry)
             except (PermissionError, OSError):
                 continue
-    return results
+    return scan.finish(results)
 
 
 def merge_pdfs(root: str, output_path: str) -> dict:
@@ -121,11 +125,12 @@ def merge_pdfs(root: str, output_path: str) -> dict:
     except ImportError:
         return {"error": "需要安装 pdfplumber: pip install pdfplumber"}
 
-    pdf_files = sorted([
-        os.path.join(dirpath, f)
-        for dirpath, _, filenames in os.walk(root)
-        for f in filenames if f.lower().endswith(".pdf")
-    ])
+    scan = RootScan(root)
+    pdf_files: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        scan.prune(dirpath, dirnames)
+        pdf_files.extend(full for full in scan.files(dirpath, filenames) if full.lower().endswith(".pdf"))
+    pdf_files.sort()
     if len(pdf_files) < 2:
         return {"error": f"需要至少2个PDF文件，当前找到 {len(pdf_files)} 个"}
 
@@ -150,12 +155,14 @@ def convert_encoding(root: str, target_encoding: str = "utf-8", dry_run: bool = 
         return [{"error": "需要安装 chardet: pip install chardet"}]
 
     text_exts = {".txt", ".csv", ".md", ".html", ".css", ".js", ".py", ".xml", ".json", ".yaml"}
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     for dirpath, dirnames, filenames in os.walk(root):
-        for f in filenames:
+        scan.prune(dirpath, dirnames)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             if os.path.splitext(f)[1].lower() not in text_exts:
                 continue
-            full = os.path.join(dirpath, f)
             try:
                 with open(full, "rb") as fh:
                     raw = fh.read()
@@ -173,17 +180,19 @@ def convert_encoding(root: str, target_encoding: str = "utf-8", dry_run: bool = 
                 results.append(entry)
             except (PermissionError, OSError, UnicodeDecodeError):
                 continue
-    return results
+    return scan.finish(results)
 
 
 def batch_extract(root: str, output_dir: Optional[str] = None) -> list[dict]:
     """批量解压 ZIP"""
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     for dirpath, dirnames, filenames in os.walk(root):
-        for f in filenames:
+        scan.prune(dirpath, dirnames)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             if not f.lower().endswith(".zip"):
                 continue
-            full = os.path.join(dirpath, f)
             dest = output_dir or os.path.join(dirpath, f"_{os.path.splitext(f)[0]}")
             try:
                 os.makedirs(dest, exist_ok=True)
@@ -192,4 +201,4 @@ def batch_extract(root: str, output_dir: Optional[str] = None) -> list[dict]:
                 results.append({"archive": os.path.abspath(full), "output": dest, "status": "success"})
             except (zipfile.BadZipFile, PermissionError, OSError) as e:
                 results.append({"archive": os.path.abspath(full), "status": f"failed: {e}"})
-    return results
+    return scan.finish(results)

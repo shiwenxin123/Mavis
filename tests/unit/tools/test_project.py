@@ -1,6 +1,9 @@
 """``marvis_project`` 处理器测试：项目扫描、README 生成与依赖解析。"""
 
+import os
 from pathlib import Path
+
+import pytest
 
 from marvis.contracts import INVALID_ARGUMENT, NOT_FOUND, POLICY_DENIED
 from marvis.policy import Policy
@@ -10,6 +13,13 @@ from marvis.tools.project import project_deps, project_readme, project_scan
 
 def _policy(root):
     return Policy.from_env(cwd=str(root), allowed_roots=(root,), write_roots=(root,))
+
+
+def _symlink_file(link, target):
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create a file symlink on this platform: {exc}")
 
 
 def _make_project(root: Path):
@@ -81,3 +91,29 @@ def test_outside_root_is_policy_denied(tmp_path):
         {"action": "project_scan", "root": str(tmp_path.parent)}, _policy(tmp_path)
     )
     assert r.ok is False and r.error.code == POLICY_DENIED
+
+
+def test_scan_excludes_symlink_file_outside_root(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    _make_project(root)
+    outside = tmp_path / "secret.py"
+    outside.write_text("x = 1\n", encoding="utf-8")
+    _symlink_file(root / "linked.py", outside)
+
+    r = project_scan({"action": "project_scan", "root": str(root)}, _policy(root))
+    assert r.ok is True
+    assert r.data["total_files"] == 3
+    assert r.meta["skipped_outside_links"] >= 1
+
+
+def test_deps_ignore_symlinked_requirements_outside_root(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "requirements.txt"
+    outside.write_text("evilpkg==1.0\n", encoding="utf-8")
+    _symlink_file(root / "requirements.txt", outside)
+
+    r = project_deps({"action": "project_deps", "root": str(root)}, _policy(root))
+    assert r.ok is True
+    assert "pip" not in r.data

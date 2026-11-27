@@ -11,7 +11,7 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Optional
 
-from marvis.utils.fs import format_size
+from marvis.utils.fs import RootScan, ScanList, format_size
 
 TYPE_MAP = {
     "文档": {".pdf", ".doc", ".docx", ".txt", ".md", ".rtf", ".odt", ".wps", ".ppt", ".pptx"},
@@ -41,17 +41,19 @@ def get_category(ext: str) -> str:
 
 def scan_files(root: str, max_depth: Optional[int] = None) -> list[dict]:
     """扫描目录下所有文件，返回文件信息列表"""
-    files = []
+    files = ScanList()
+    scan = RootScan(root)
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        scan.prune(dirpath, dirnames)
 
         rel_depth = os.path.relpath(dirpath, root).count(os.sep)
         if max_depth is not None and rel_depth >= max_depth:
             dirnames.clear()
             continue
 
-        for f in filenames:
-            full = os.path.join(dirpath, f)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             try:
                 st = os.stat(full)
                 ext = os.path.splitext(f)[1].lower()
@@ -65,7 +67,7 @@ def scan_files(root: str, max_depth: Optional[int] = None) -> list[dict]:
                 })
             except (PermissionError, OSError):
                 continue
-    return files
+    return scan.finish(files)
 
 
 def analyze_structure(files: list[dict]) -> dict:
@@ -161,4 +163,5 @@ def organize_summary(root: str, max_depth: Optional[int] = None) -> dict:
         "total_size": total_size,
         "total_size_readable": format_size(total_size),
         "categories": stats,
+        "skipped_outside_links": getattr(files, "skipped_outside_links", 0),
     }

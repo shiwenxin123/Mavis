@@ -118,4 +118,8 @@ def ocr_search_action(args: dict, policy: Policy) -> ToolResult:
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
 
-    return items(matches, untrusted=True)
+    return items(
+        matches,
+        untrusted=True,
+        skipped_outside_links=getattr(results, "skipped_outside_links", 0),
+    )

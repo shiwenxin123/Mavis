@@ -50,7 +50,8 @@ def project_scan(args: dict, policy: Policy) -> ToolResult:
         result = project_scanner.scan_project(str(root), max_depth)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return ok(result, untrusted=True)
+    skipped = result.pop("skipped_outside_links", 0)
+    return ok(result, untrusted=True, skipped_outside_links=skipped)
 
 
 def project_readme(args: dict, policy: Policy) -> ToolResult:
@@ -59,10 +60,15 @@ def project_readme(args: dict, policy: Policy) -> ToolResult:
         return failure
 
     try:
-        readme = project_scanner.generate_readme(project_scanner.scan_project(str(root)))
+        summary = project_scanner.scan_project(str(root))
+        readme = project_scanner.generate_readme(summary)
     except Exception as exc:  # 处理器不允许异常逃逸
         return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-    return ok({"readme": readme}, untrusted=True)
+    return ok(
+        {"readme": readme},
+        untrusted=True,
+        skipped_outside_links=summary.get("skipped_outside_links", 0),
+    )
 
 
 def project_deps(args: dict, policy: Policy) -> ToolResult:

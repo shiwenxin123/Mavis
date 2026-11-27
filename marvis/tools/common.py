@@ -104,7 +104,7 @@ def preview_or_execute(
             return err(exc.code, exc.message, hint=exc.hint)
         except Exception as exc:  # 处理器不允许异常逃逸
             return err(INTERNAL, f"{type(exc).__name__}: {exc}")
-        result_meta = {**extra, "dry_run": True, "confirm_token": token}
+        result_meta = {**extra, **_scan_meta(result), "dry_run": True, "confirm_token": token}
         if isinstance(result, list):
             return items(result, **result_meta)
         return ok(result, **result_meta)
@@ -121,7 +121,25 @@ def preview_or_execute(
     # 必须保留 task/time/status/output 等数据返回给调用方。
     if isinstance(result, dict) and result.get("error") and "status" not in result:
         return map_core_error(result, action=action_id)
-    result_meta = {**extra, "dry_run": False}
+    result_meta = {**extra, **_scan_meta(result), "dry_run": False}
     if isinstance(result, list):
         return items(result, **result_meta)
     return ok(result, **result_meta)
+
+
+def _scan_meta(result: object) -> dict:
+    """把递归扫描跳过的越界链接数量带进 ``meta``。"""
+    skipped = getattr(result, "skipped_outside_links", None)
+    return {"skipped_outside_links": skipped} if isinstance(skipped, int) else {}
+
+
+def raise_policy_error(result: ToolResult) -> None:
+    """把结构化失败转换成 :class:`PolicyError`，供 ``preview_or_execute`` 执行分支保留错误码。"""
+    if result.ok:
+        return
+    error = result.error
+    raise PolicyError(
+        error.code if error else INTERNAL,
+        error.message if error else "operation failed",
+        hint=error.hint if error else None,
+    )

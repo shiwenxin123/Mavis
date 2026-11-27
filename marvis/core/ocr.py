@@ -9,6 +9,8 @@ import os
 import shutil
 from typing import Optional, Tuple
 
+from marvis.utils.fs import RootScan, ScanList
+
 
 def check_tesseract() -> bool:
     """检查 Tesseract 是否已安装"""
@@ -48,24 +50,24 @@ def scan_and_ocr(
 
     skip_dirs = {".git", "node_modules", "__pycache__", ".BIN", "System Volume Information"}
 
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     count = 0
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
-        for f in filenames:
-            if os.path.splitext(f)[1].lower() in image_exts:
-                full = os.path.join(dirpath, f)
+        scan.prune(dirpath, dirnames, skip_dirs)
+        for full in scan.files(dirpath, filenames):
+            if os.path.splitext(full)[1].lower() in image_exts:
                 text, error = ocr_image(full, lang)
                 results.append({
                     "path": os.path.abspath(full),
-                    "name": f,
+                    "name": os.path.basename(full),
                     "text": text or "",
                     "error": error,
                 })
                 count += 1
                 if count >= max_files:
-                    return results
-    return results
+                    return scan.finish(results)
+    return scan.finish(results)
 
 
 def search_by_text(results: list[dict], keyword: str) -> list[dict]:

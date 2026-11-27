@@ -1,5 +1,6 @@
 """``marvis_ocr`` 处理器测试：Tesseract 门控、单图识别与目录检索。"""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,13 @@ SAMPLE_PNG = FIXTURES / "sample.png"
 
 def _policy(root=FIXTURES):
     return Policy.from_env(cwd=str(root), allowed_roots=(root,), write_roots=(root,))
+
+
+def _symlink_file(link, target):
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create a file symlink on this platform: {exc}")
 
 
 def test_image_without_tesseract_is_dependency_missing(monkeypatch):
@@ -112,3 +120,28 @@ def test_outside_root_is_policy_denied():
         {"action": "ocr_image", "path": str(FIXTURES.parent / "conftest.py")}, _policy()
     )
     assert r.ok is False and r.error.code == POLICY_DENIED
+
+
+def test_search_does_not_ocr_symlink_image_outside_root(monkeypatch, tmp_path):
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"not-an-image")
+    root = tmp_path / "root"
+    root.mkdir()
+    _symlink_file(root / "link.png", outside)
+
+    monkeypatch.setattr(ocr_core, "check_tesseract", lambda: True)
+    calls = []
+
+    def fake_ocr(path, lang=None):
+        calls.append(path)
+        return "invoice", None
+
+    monkeypatch.setattr(ocr_core, "ocr_image", fake_ocr)
+    r = ocr_search_action(
+        {"action": "ocr_search", "root": str(root), "keyword": "invoice", "ext": ".png"},
+        _policy(root),
+    )
+    assert r.ok is True
+    assert calls == []
+    assert r.data["count"] == 0
+    assert r.meta["skipped_outside_links"] >= 1

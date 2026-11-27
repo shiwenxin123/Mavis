@@ -9,7 +9,7 @@ import re
 from datetime import datetime
 from typing import Optional
 
-from marvis.utils.fs import file_metadata
+from marvis.utils.fs import RootScan, ScanList, file_metadata
 from marvis.utils.config import MarvisConfig
 
 SKIP_DIRS = {
@@ -28,19 +28,20 @@ def search_by_name(
     """按文件名模式搜索"""
     if skip_dirs is None:
         skip_dirs = SKIP_DIRS
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     regex = re.compile(re.escape(pattern), re.IGNORECASE)
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
-        for f in filenames:
+        scan.prune(dirpath, dirnames, skip_dirs)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             if regex.search(f):
                 if ext and not f.lower().endswith(ext.lower()):
                     continue
-                full = os.path.join(dirpath, f)
                 results.append(file_metadata(full))
                 if len(results) >= limit:
-                    return results
-    return results
+                    return scan.finish(results)
+    return scan.finish(results)
 
 
 def search_by_content(
@@ -55,16 +56,17 @@ def search_by_content(
     """按文件内容搜索关键词"""
     if skip_dirs is None:
         skip_dirs = SKIP_DIRS
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     max_bytes = max_size_mb * 1024 * 1024
     keyword_lower = keyword.lower()
 
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
-        for f in filenames:
+        scan.prune(dirpath, dirnames, skip_dirs)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             if ext and not f.lower().endswith(ext.lower()):
                 continue
-            full = os.path.join(dirpath, f)
             try:
                 size = os.path.getsize(full)
                 if size > max_bytes or size == 0:
@@ -79,10 +81,10 @@ def search_by_content(
                             })
                             break
                 if len(results) >= limit:
-                    return results
+                    return scan.finish(results)
             except (PermissionError, OSError):
                 continue
-    return results
+    return scan.finish(results)
 
 
 def search_by_size(
@@ -96,13 +98,14 @@ def search_by_size(
     """按文件大小搜索"""
     if skip_dirs is None:
         skip_dirs = SKIP_DIRS
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
-        for f in filenames:
+        scan.prune(dirpath, dirnames, skip_dirs)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             if ext and not f.lower().endswith(ext.lower()):
                 continue
-            full = os.path.join(dirpath, f)
             try:
                 size = os.path.getsize(full)
                 size_mb = size / (1024 * 1024)
@@ -112,10 +115,10 @@ def search_by_size(
                     continue
                 results.append(file_metadata(full))
                 if len(results) >= limit:
-                    return results
+                    return scan.finish(results)
             except (PermissionError, OSError):
                 continue
-    return results
+    return scan.finish(results)
 
 
 def search_by_time(
@@ -136,18 +139,19 @@ def search_by_time(
     """
     if skip_dirs is None:
         skip_dirs = SKIP_DIRS
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     now = datetime.now()
 
     after_dt = datetime.strptime(after, "%Y-%m-%d") if after else None
     before_dt = datetime.strptime(before, "%Y-%m-%d") if before else None
 
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
-        for f in filenames:
+        scan.prune(dirpath, dirnames, skip_dirs)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             if ext and not f.lower().endswith(ext.lower()):
                 continue
-            full = os.path.join(dirpath, f)
             try:
                 mtime = datetime.fromtimestamp(os.path.getmtime(full))
                 if days and (now - mtime).days > days:
@@ -158,10 +162,10 @@ def search_by_time(
                     continue
                 results.append(file_metadata(full))
                 if len(results) >= limit:
-                    return results
+                    return scan.finish(results)
             except (PermissionError, OSError):
                 continue
-    return results
+    return scan.finish(results)
 
 
 def search_by_regex(
@@ -175,16 +179,17 @@ def search_by_regex(
     """按正则表达式搜索文件内容"""
     if skip_dirs is None:
         skip_dirs = SKIP_DIRS
-    results = []
+    results = ScanList()
+    scan = RootScan(root)
     max_bytes = max_size_mb * 1024 * 1024
     regex = re.compile(pattern, re.IGNORECASE)
 
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if d not in skip_dirs]
-        for f in filenames:
+        scan.prune(dirpath, dirnames, skip_dirs)
+        for full in scan.files(dirpath, filenames):
+            f = os.path.basename(full)
             if ext and not f.lower().endswith(ext.lower()):
                 continue
-            full = os.path.join(dirpath, f)
             try:
                 size = os.path.getsize(full)
                 if size > max_bytes or size == 0:
@@ -199,10 +204,10 @@ def search_by_regex(
                             })
                             break
                 if len(results) >= limit:
-                    return results
+                    return scan.finish(results)
             except (PermissionError, OSError):
                 continue
-    return results
+    return scan.finish(results)
 
 
 def search(
@@ -248,7 +253,12 @@ def search(
         return {"error": f"不支持的搜索模式: {mode}", "results": [], "count": 0}
 
     results = mode_map[mode]()
-    return {"results": results[:limit], "count": len(results), "mode": mode}
+    return {
+        "results": results[:limit],
+        "count": len(results),
+        "mode": mode,
+        "skipped_outside_links": getattr(results, "skipped_outside_links", 0),
+    }
 
 
 # CLI 入口（保持向后兼容）

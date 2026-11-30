@@ -8,9 +8,23 @@ Linux/macOS: 使用原生命令查询。
 """
 
 import json
+import re
+import subprocess
 from typing import Optional
 
 from marvis.utils.shell import run_powershell_env, IS_WINDOWS, run
+
+_SECRET_ASSIGN = re.compile(
+    r"(?i)([A-Za-z0-9_.-]*(?:token|password|passwd|secret|api[_-]?key)[A-Za-z0-9_.-]*)"
+    r"(=|\s+)(\S+)"
+)
+_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
+
+
+def _redact(text: str) -> str:
+    """进程命令行等文本默认打码，避免把 token 打到终端。"""
+    text = _JWT_RE.sub("[redacted]", text)
+    return _SECRET_ASSIGN.sub(lambda match: match.group(1) + match.group(2) + "[redacted]", text)
 
 
 def _ps(
@@ -153,7 +167,7 @@ Get-Process | Sort-Object -Property Name | Select-Object -First {limit} |
 """,
 }
 
-_PROCESS_SORT_KEYS = {"cpu": "-%cpu", "memory": "-%mem", "name": "comm"}
+_POSIX_PROCESS_SORT_KEYS = {"cpu": "-pcpu", "memory": "-pmem", "name": "comm"}
 
 
 def process_list(sort_by: str = "cpu", limit: int = 20) -> list:
@@ -171,14 +185,27 @@ def process_list(sort_by: str = "cpu", limit: int = 20) -> list:
     requested = limit + 1
 
     if not IS_WINDOWS:
-        stdout, _, _ = run(
-            ["ps", "aux", f"--sort={_PROCESS_SORT_KEYS[sort_by]}"], shell=False
-        )
-        lines = [line for line in stdout.splitlines() if line.strip()]
-        if lines and lines[0].split() and lines[0].split()[0] in ("USER", "PID"):
-            lines = lines[1:]
-        return [{"raw": line} for line in lines[:requested]]
+        return _posix_processes(sort_by, limit)
     return _ps(_PROCESS_SORT_SCRIPTS[sort_by].format(limit=requested), empty_as_list=True)
+
+
+def _posix_processes(sort_by: str, limit: int) -> list:
+    """POSIX 进程列表：只取 ``comm``（程序名，不含参数）并打码，避免泄露令牌。"""
+    import platform
+
+    sort_key = _POSIX_PROCESS_SORT_KEYS[sort_by]
+    if platform.system() == "Darwin":
+        cmd = ["ps", "-axo", "user,pid,pcpu,pmem,comm"]
+    else:
+        cmd = ["ps", "-eo", "user,pid,pcpu,pmem,comm", f"--sort={sort_key}"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [{"error": str(exc)}]
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    if not lines:
+        return [{"error": _redact((proc.stderr or "无法获取进程").strip())[:200]}]
+    return [{"raw": _redact(line)} for line in lines[: limit + 1]]
 
 
 _SERVICE_SCRIPT = r"""
@@ -336,10 +363,29 @@ def net_repair_plan() -> list[dict]:
     ]
 
 
-def net_repair() -> list:
-    """网络修复：刷新 DNS / 释放并重新获取 IP / 重置 Winsock 与 IP / 注册 DNS。"""
+def net_repair(execute: bool = True) -> list:
+    """网络修复：刷新 DNS / 释放并重新获取 IP / 重置 Winsock 与 IP / 注册 DNS。
+
+    ``execute=False`` 只返回固定步骤预览，绝不执行命令；工具层只有在通过
+    ``MARVIS_ALLOW_EXEC`` 门控和一次性确认令牌后才会以默认值调用（执行）。
+    """
     if not IS_WINDOWS:
-        return [{"step": "Linux网络修复", "note": "请手动运行 sudo systemctl restart NetworkManager"}]
+        return [{
+            "step": "网络修复",
+            "status": "skipped",
+            "note": "非 Windows 不自动改网络。请手动检查 NetworkManager 或 systemd-resolved。",
+        }]
+
+    if not execute:
+        return [
+            {
+                "step": item["step"],
+                "command": item["command"],
+                "status": "preview",
+                "note": "未执行。确认后使用 marvis system repair --execute",
+            }
+            for item in net_repair_plan()
+        ]
 
     steps = []
     for item in net_repair_plan():

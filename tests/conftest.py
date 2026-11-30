@@ -20,6 +20,19 @@ def _isolate_marvis_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def isolated_marvis_home(tmp_path_factory, monkeypatch):
+    """把运行时数据目录重定向到独立临时目录，避免测试写入真实 ``~/.marvis``。
+
+    使用会话级临时根而不是用例的 ``tmp_path``，避免 ``marvis-home`` 目录污染
+    那些扫描 ``tmp_path`` 的用例。
+    """
+    home = tmp_path_factory.mktemp("marvis-home")
+    monkeypatch.setenv("MARVIS_HOME", str(home))
+    monkeypatch.delenv("MARVIS_MODE", raising=False)
+    return home
+
+
 @pytest.fixture
 def anyio_backend():
     return "asyncio"

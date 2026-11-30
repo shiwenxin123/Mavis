@@ -8,7 +8,6 @@ Marvis 定时任务与自动化 — 创建/管理/执行定时任务，支持 Wi
 import json
 import os
 import re
-import subprocess
 from datetime import datetime
 from typing import Optional
 from urllib.parse import urlparse
@@ -16,7 +15,9 @@ from urllib.parse import urlparse
 from marvis.utils.shell import run, run_powershell_env
 
 
-TASK_DIR = os.path.join(os.path.expanduser("~"), ".marvis", "tasks")
+def _task_dir() -> str:
+    from marvis.utils.config import marvis_home
+    return str(marvis_home() / "tasks")
 
 _WEEKDAYS = {
     "monday",
@@ -33,12 +34,15 @@ _TASK_NOT_FOUND_MARKERS = ("not found", "no msft_scheduledtask")
 
 
 def _ensure_dir():
-    os.makedirs(TASK_DIR, exist_ok=True)
+    os.makedirs(_task_dir(), exist_ok=True)
+
+
+def _safe_name(name: str) -> str:
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
 
 
 def _task_file(name: str) -> str:
-    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
-    return os.path.join(TASK_DIR, f"{safe}.json")
+    return os.path.join(_task_dir(), f"{_safe_name(name)}.json")
 
 
 def _parse_schedule(schedule: str) -> str:
@@ -88,11 +92,13 @@ def create_task(
     keyword: Optional[str] = None,
     watch_path: Optional[str] = None,
     description: Optional[str] = None,
+    register: bool = True,
 ) -> dict:
     """创建定时任务。
 
     ``schedule`` 与 ``url-ping`` 的 URL 在落盘与注册前先校验，非法输入直接抛
-    ``ValueError``，不会留下半创建的任务记录。
+    ``ValueError``，不会留下半创建的任务记录。带 ``schedule`` 时默认注册系统
+    计划任务；``register=False`` 仅保存定义。
     """
     _ensure_dir()
     if schedule:
@@ -113,13 +119,15 @@ def create_task(
         "last_status": None,
         "run_count": 0,
     }
+    if schedule and register:
+        task["scheduler"] = _register_scheduled_task(
+            name, schedule, command, task_type, url, keyword, watch_path
+        )
+    elif schedule:
+        task["scheduler"] = "未注册系统计划任务。默认只保存定义；确认后传入 register=True"
     path = _task_file(name)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(task, f, ensure_ascii=False, indent=2)
-
-    if schedule:
-        _register_scheduled_task(name, schedule, command, task_type, url, keyword, watch_path)
-
     return task
 
 
@@ -185,9 +193,9 @@ def list_tasks() -> list[dict]:
     """列出所有任务"""
     _ensure_dir()
     tasks = []
-    for f in os.listdir(TASK_DIR):
+    for f in os.listdir(_task_dir()):
         if f.endswith(".json"):
-            with open(os.path.join(TASK_DIR, f), "r", encoding="utf-8") as fh:
+            with open(os.path.join(_task_dir(), f), "r", encoding="utf-8") as fh:
                 tasks.append(json.load(fh))
     return tasks
 
@@ -208,7 +216,7 @@ def delete_task(name: str) -> bool:
     避免计划任务仍在触发而调用方以为已删除。
     """
     path = _task_file(name)
-    safe_name = "Marvis_" + "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+    safe_name = "Marvis_" + _safe_name(name)
 
     _, stderr, returncode = run_powershell_env(
         f"Unregister-ScheduledTask -TaskName '{safe_name}' -Confirm:$false",
@@ -247,22 +255,17 @@ def run_task(name: str) -> dict:
             result["error"] = stderr[:200] if stderr else None
 
         elif task_type == "url-ping" and task.get("url"):
-            resp = subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 f"(Invoke-WebRequest -Uri '{task['url']}' -UseBasicParsing -TimeoutSec 10).StatusCode"],
-                capture_output=True, text=True, encoding="utf-8", timeout=15,
-            )
-            result["status"] = "success" if "200" in resp.stdout else "failed"
-            result["output"] = f"HTTP {resp.stdout.strip()}"
+            from marvis.core.web_monitor import http_get
+            _body, err, status = http_get(task["url"], timeout=10, read_limit=0)
+            if status == 0:
+                result["status"] = "failed"
+                result["error"] = err
+            else:
+                result["status"] = "success" if status == 200 else "failed"
+                result["output"] = err or f"HTTP {status}"
 
         elif task_type == "remind":
-            msg = task.get("command", name)
-            subprocess.run(
-                ["powershell", "-NoProfile", "-Command",
-                 f"Add-Type -AssemblyName PresentationFramework; "
-                 f"[System.Windows.MessageBox]::Show('{msg}', 'Marvis 提醒')"],
-                capture_output=True, text=True, encoding="utf-8", timeout=30,
-            )
+            msg = str(task.get("command") or name)[:200]
             result["status"] = "success"
             result["output"] = f"提醒: {msg}"
 

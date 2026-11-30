@@ -41,7 +41,7 @@ description: 智能文件搜索、深度理解、整理归档、系统管理、�
 
 ### 7. 系统清理 + 网络修复
 - 系统清理：`system_manager.py --action system-clean` 扫描临时文件/缓存
-- 网络修复：`system_manager.py --action net-repair` 刷新DNS/重置Winsock
+- 网络修复：`system_manager.py --action net-repair` 默认只预览；确认后加 `--execute` 才会刷新 DNS / 重置 Winsock
 
 ### 8. 图片 OCR 搜索
 提取图片文字，关键词搜索图片。使用 `scripts/ocr_search.py`。
@@ -82,13 +82,17 @@ PDF/DOCX/XLSX/CSV/JSON/Markdown 互转。使用 `scripts/format_converter.py`。
 - 所有操作默认预览模式，加 `--execute` 实际执行
 
 ### 15. 快捷工作流 ★ 独有能力
-组合常用操作为可复用流程。使用 `scripts/workflow.py`。
-- 支持命令行/Python/PowerShell/条件判断/通知等步骤类型
-- 参数模板化：`{{param_name}}` 运行时替换
-- 内置模板：项目初始化、日报生成、安全检查、环境清理
-- `--action create` 创建自定义工作流
-- `--action run` 执行工作流
-- `--action templates` 查看内置模板
+组合常用操作为可复用流程。使用 `marvis workflow`。
+- `marvis workflow templates` 列出内置模板
+- 可直接运行的只读模板：`marvis workflow run --template 敏感文件卫生 --root samples/hygiene`
+- 别名 `hygiene`。`--output report.txt` 把报告写到新文件，文件已存在则不覆盖
+- 报告只含路径和类型，不打印密钥正文，不删除文件
+- 磁盘与大文件：`marvis workflow run --template 磁盘与大文件巡检 --root samples/disk`（别名 `disk`）
+- `--top`、`--days`、`--min-bytes` 可调。只统计大小和修改时间，不跟随符号链接，不改动文件
+- 日志错误摘要：`marvis workflow run --template 日志错误摘要 --root samples/logs`（别名 `logs`、`log-errors`）
+- 只读日志末尾，合并重复的错误和警告，打码令牌和密码。`--days` 可限定最近几天。不执行、不修改日志
+- 含删除或系统改动的模板不能用 `--template` 直接启动
+- 自定义流程仍可用 `workflow create` / `workflow run --name`
 
 ## ★ 独有能力总览
 

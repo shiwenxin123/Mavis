@@ -213,6 +213,9 @@ def test_mcp_tools_return_real_payloads(tmp_path, monkeypatch):
     }
 
     (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+    # 让策略允许读写 pytest 的临时目录：Linux CI 的 /tmp 不在默认的 cwd/home 根内。
+    monkeypatch.setenv("MARVIS_ALLOWED_ROOTS", str(tmp_path))
+    monkeypatch.setenv("MARVIS_WRITE_ROOTS", str(tmp_path))
     found = json.loads(
         execute_tool(
             "marvis_search",

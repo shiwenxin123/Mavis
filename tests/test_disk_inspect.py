@@ -8,7 +8,6 @@ import pytest
 
 from marvis.core.disk_inspect import _same_tree, format_disk_report, inspect_large_files
 from marvis.core.workflow import create_workflow, run_builtin_template, run_workflow
-from marvis.mcp.tools import execute_tool
 
 SAMPLE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "samples", "disk"))
 MARKER = "NOT_A_SECRET_MARKER_disk_fixture"
@@ -336,12 +335,12 @@ def test_disk_workflow_mcp_saved_step_and_no_shell(tmp_path, monkeypatch):
 
     store = tmp_path / "workflows"
     monkeypatch.setattr("marvis.core.workflow._workflow_dir", lambda: str(store))
-    fresh = json.loads(execute_tool("run_workflow", {
-        "template": "disk",
+    # v3 的内置模板经由 run_builtin_template / CLI 执行，不再走 MCP run_workflow。
+    fresh = run_builtin_template("disk", {
         "root": str(tree),
         "top": 3,
         "min_bytes": 1,
-    }))
+    })
     assert fresh["files_seen"] == 1
     assert fresh["top"] == 3
     assert fresh["preview"] is True

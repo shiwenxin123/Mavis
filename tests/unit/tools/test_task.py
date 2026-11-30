@@ -30,7 +30,7 @@ def _policy(monkeypatch, tmp_path, *, exec_allowed=False):
         monkeypatch.delenv("MARVIS_ALLOW_EXEC", raising=False)
     monkeypatch.setenv("MARVIS_ALLOW_WRITE", "1")
     # 平台显式固定为 windows，避免依赖测试宿主；TASK_DIR 重定向到 tmp，防止写入 ~/.marvis。
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tmp_path / "tasks"))
     policy = Policy.from_env(
         cwd=str(tmp_path),
         allowed_roots=(tmp_path,),
@@ -322,7 +322,7 @@ def test_create_task_registration_passes_inputs_via_env(monkeypatch, tmp_path):
         captured["env"] = env_params
         return "", "", 0
 
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tmp_path / "tasks"))
     monkeypatch.setattr(task_scheduler, "run_powershell_env", fake_run)
 
     hostile_name = "x' ; calc ; '"
@@ -353,7 +353,7 @@ def test_create_task_script_command_passes_via_env(monkeypatch, tmp_path):
         captured["env"] = env_params
         return "", "", 0
 
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tmp_path / "tasks"))
     monkeypatch.setattr(task_scheduler, "run_powershell_env", fake_run)
 
     hostile_command = "echo owned & calc.exe"
@@ -406,7 +406,7 @@ def test_parse_schedule_rejects_invalid_rules(schedule):
 
 def test_create_task_rejects_unsafe_schedule_before_writing(monkeypatch, tmp_path):
     captured = []
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tmp_path / "tasks"))
     monkeypatch.setattr(
         task_scheduler,
         "run_powershell_env",
@@ -431,7 +431,7 @@ def _capture_register(monkeypatch, tmp_path):
         captured["env"] = env_params
         return "", "", 0
 
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tmp_path / "tasks"))
     monkeypatch.setattr(task_scheduler, "run_powershell_env", fake_run)
     return captured
 
@@ -484,7 +484,7 @@ def _write_task_record(tmp_path, name="demo"):
 
 
 def test_delete_task_keeps_record_when_unregister_fails(monkeypatch, tmp_path):
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tmp_path / "tasks"))
     path = _write_task_record(tmp_path)
     monkeypatch.setattr(
         task_scheduler,
@@ -496,7 +496,7 @@ def test_delete_task_keeps_record_when_unregister_fails(monkeypatch, tmp_path):
 
 
 def test_delete_task_treats_missing_registration_as_success(monkeypatch, tmp_path):
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tmp_path / "tasks"))
     path = _write_task_record(tmp_path)
     monkeypatch.setattr(
         task_scheduler,
@@ -512,7 +512,7 @@ def test_delete_task_treats_missing_registration_as_success(monkeypatch, tmp_pat
 
 
 def test_delete_task_returns_true_and_removes_record_on_success(monkeypatch, tmp_path):
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tmp_path / "tasks"))
     path = _write_task_record(tmp_path)
     monkeypatch.setattr(
         task_scheduler, "run_powershell_env", lambda *args, **kwargs: ("", "", 0)
@@ -593,7 +593,7 @@ def test_run_task_decodes_undecodable_output_without_raising(monkeypatch, tmp_pa
     (tasks_dir / "bad-bytes.json").write_text(
         json.dumps(record, ensure_ascii=False), encoding="utf-8"
     )
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tasks_dir))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tasks_dir))
 
     result = task_scheduler.run_task("bad-bytes")
 

@@ -120,8 +120,8 @@ def isolated_stores(tmp_path, monkeypatch):
 
     tasks_dir = tmp_path / "tasks"
     workflows_dir = tmp_path / "workflows"
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tasks_dir))
-    monkeypatch.setattr(workflow, "WORKFLOW_DIR", str(workflows_dir))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tasks_dir))
+    monkeypatch.setattr(workflow, "_workflow_dir", lambda: str(workflows_dir))
     return tasks_dir, workflows_dir
 
 

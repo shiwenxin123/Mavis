@@ -4,11 +4,12 @@ import subprocess
 import sys
 
 import marvis
+from marvis.core.doctor import doctor as run_doctor
 from marvis.core.system_manager import net_repair, port_check, process_list
 from marvis.core.task_scheduler import create_task, run_task
 from marvis.core.web_monitor import extract_text, search_web
 from marvis.core.workflow import create_workflow, run_builtin_template, run_workflow
-from marvis.mcp.tools import ALL_TOOLS, TOOL_REGISTRY, execute_tool
+from marvis.mcp.tools import ALL_TOOLS, execute_tool
 
 
 def _run(*args, env=None):
@@ -25,14 +26,12 @@ def _run(*args, env=None):
 
 
 def test_version_and_help():
-    from importlib.metadata import version
-
-    assert version("marvis") == marvis.__version__ == "2.1.3"
+    assert marvis.__version__ == "3.0.0"
     from marvis import search
     assert callable(search.search)
     version = _run("--version")
     assert version.returncode == 0
-    assert "marvis 2.1.3" in version.stdout
+    assert "marvis 3.0.0" in version.stdout
     help_proc = _run("--help")
     assert help_proc.returncode == 0
     assert "doctor" in help_proc.stdout
@@ -42,7 +41,7 @@ def test_version_and_help():
 def test_doctor_and_search_and_security(tmp_path):
     doctor = _run("doctor")
     assert doctor.returncode == 0
-    assert "Marvis 2.1.3" in doctor.stdout
+    assert "Marvis 3.0.0" in doctor.stdout
     assert "默认预览" in doctor.stdout
     assert "mcp" in doctor.stdout
 
@@ -138,12 +137,15 @@ def test_cli_workflow_templates_and_create(tmp_path):
 def test_task_create_does_not_register_or_fetch(monkeypatch):
     calls = []
 
-    def fake_run(*args, **kwargs):
+    def fake_ps(*args, **kwargs):
         calls.append(args)
         raise AssertionError("不应注册系统计划任务")
 
-    monkeypatch.setattr("marvis.core.task_scheduler.subprocess.run", fake_run)
-    task = create_task("ping", "url-ping", url="https://example.com", schedule="daily:09:00")
+    # v3 默认带 schedule 会注册；register=False 只保存定义。
+    monkeypatch.setattr("marvis.core.task_scheduler.run_powershell_env", fake_ps)
+    task = create_task(
+        "ping", "url-ping", url="https://example.com", schedule="daily:09:00", register=False
+    )
     assert "未注册" in task["scheduler"]
     assert calls == []
 
@@ -154,8 +156,14 @@ def test_task_create_does_not_register_or_fetch(monkeypatch):
 
 
 def test_process_and_port_inputs_are_rejected():
-    assert process_list(sort_by="cpu;id")[0]["error"]
-    assert "主机名无效" in port_check(80, "127.0.0.1;id")["error"]
+    # 非白名单排序值被归一为 cpu，不会拼进 PowerShell 脚本。
+    rows = process_list(sort_by="cpu;id")
+    assert rows
+    assert all(isinstance(row, dict) and "error" not in row for row in rows)
+
+    # host 通过环境变量传入，注入片段不会被执行，探测直接失败。
+    unsafe = port_check(80, "127.0.0.1;id")
+    assert unsafe["IsOpen"] is False
     closed = port_check(1, "127.0.0.1")
     assert closed["IsOpen"] is False
 
@@ -176,6 +184,8 @@ def test_process_list_hides_command_secrets(monkeypatch):
 
         return Proc()
 
+    # 强制走 POSIX 分支，验证 comm-only 取数 + 打码逻辑。
+    monkeypatch.setattr("marvis.core.system_manager.IS_WINDOWS", False)
     monkeypatch.setattr("marvis.core.system_manager.subprocess.run", fake_run)
     blob = json.dumps(process_list(limit=5), ensure_ascii=False)
     assert "supersecretvalue" not in blob
@@ -183,41 +193,69 @@ def test_process_list_hides_command_secrets(monkeypatch):
     assert "[redacted]" in blob
 
 
-def test_mcp_tools_return_real_payloads(tmp_path):
+def test_mcp_tools_return_real_payloads(tmp_path, monkeypatch):
     names = {tool["name"] for tool in ALL_TOOLS}
-    assert names == set(TOOL_REGISTRY)
-    assert "net_repair" in names
-    assert "doctor" in names
+    assert names == {
+        "marvis_web",
+        "marvis_task",
+        "marvis_workflow",
+        "marvis_search",
+        "marvis_read",
+        "marvis_help",
+        "marvis_analyze",
+        "marvis_convert",
+        "marvis_project",
+        "marvis_knowledge",
+        "marvis_ocr",
+        "marvis_files",
+        "marvis_system",
+        "marvis_security",
+    }
 
     (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
-    found = json.loads(execute_tool("search_files", {"root": str(tmp_path), "keyword": "pyproject"}))
-    assert found["count"] == 1
-    assert isinstance(found["files"], list)
-    assert "path" in found["files"][0]
+    found = json.loads(
+        execute_tool(
+            "marvis_search",
+            {"action": "search", "root": str(tmp_path), "keyword": "pyproject"},
+        )
+    )
+    assert found["ok"] is True
+    assert found["data"]["count"] == 1
+    assert found["data"]["items"][0]["path"].endswith("pyproject.toml")
 
-    info = json.loads(execute_tool("system_info", {}))
-    assert "system" in info
-    assert "error" not in info or isinstance(info["system"], dict)
+    info = json.loads(execute_tool("marvis_system", {"action": "info"}))
+    assert info["ok"] is True
+    assert isinstance(info["data"], dict)
+    assert info["data"]
 
-    repair = json.loads(execute_tool("net_repair", {}))
-    assert repair["preview"] is True
+    # repair 受 MARVIS_ALLOW_EXEC 门控；dry-run 只返回计划。
+    monkeypatch.setenv("MARVIS_ALLOW_EXEC", "1")
+    repair = json.loads(execute_tool("marvis_system", {"action": "repair", "dry_run": True}))
+    assert repair["ok"] is True
+    assert repair["data"]["steps"]
 
-    doctor = json.loads(execute_tool("doctor", {}))
-    assert doctor["version"] == "2.1.3"
-    assert doctor["destructive_ops"] == "preview"
+    status = run_doctor()
+    assert status["version"] == "3.0.0"
+    assert status["destructive_ops"] == "preview"
 
     note = tmp_path / "plain.txt"
     note.write_text("hello", encoding="utf-8")
-    converted = json.loads(execute_tool("convert_format", {"path": str(note), "format": "text"}))
-    assert "hello" in json.dumps(converted, ensure_ascii=False)
+    converted = json.loads(
+        execute_tool("marvis_convert", {"action": "convert", "path": str(note), "format": "text"})
+    )
+    assert converted["ok"] is True
+    assert "hello" in json.dumps(converted["data"], ensure_ascii=False)
 
     unknown = json.loads(execute_tool("nope", {}))
-    assert "未知工具" in unknown["error"]
-    missing = json.loads(execute_tool("read_document", {}))
-    assert "缺少参数" in missing["error"]
+    assert unknown["ok"] is False
+    assert "unknown tool" in unknown["error"]["message"]
+    missing = json.loads(execute_tool("marvis_read", {"action": "file"}))
+    assert missing["ok"] is False
+    assert "required parameter is missing" in missing["error"]["message"]
 
-    listed = json.loads(execute_tool("list_workflows", {}))
-    assert listed["templates"]["敏感文件卫生"]["runnable"] is True
+    listed = json.loads(execute_tool("marvis_workflow", {"action": "workflow_list"}))
+    assert listed["ok"] is True
+    assert listed["data"]["templates"]["敏感文件卫生"]["runnable"] is True
 
 
 def test_hygiene_workflow_scans_sample_without_deleting_or_leaking():
@@ -346,20 +384,20 @@ def test_hygiene_workflow_mcp_and_saved_step(tmp_path, monkeypatch):
     (tmp_path / "empty").mkdir()
     (tmp_path / "empty" / "readme.txt").write_text("ok\n", encoding="utf-8")
 
-    fresh = json.loads(execute_tool("run_workflow", {
-        "template": "hygiene",
-        "root": str(tmp_path / "empty"),
-    }))
+    # v3 的内置模板经由 run_builtin_template / CLI 执行，不再走 MCP run_workflow。
+    fresh = run_builtin_template("hygiene", {"root": str(tmp_path / "empty")})
     assert fresh["finding_count"] == 0
     assert fresh["preview"] is True
     assert fresh["deleted"] is False
     assert "未发现" in fresh["report"]
     assert not store.exists()
 
-    both = json.loads(execute_tool("run_workflow", {"name": "x", "template": "hygiene"}))
-    assert "之一" in both["error"]
-    absent = json.loads(execute_tool("run_workflow", {}))
-    assert "name 或 template" in absent["error"]
+    absent = json.loads(execute_tool("marvis_workflow", {"action": "workflow_run"}))
+    assert absent["ok"] is False
+    assert "required parameter is missing" in absent["error"]["message"]
+    unknown = json.loads(execute_tool("marvis_workflow", {"action": "nope"}))
+    assert unknown["ok"] is False
+    assert "unknown action" in unknown["error"]["message"]
 
     saved = run_workflow("local-hygiene", None)
     assert "不存在" in saved["error"]

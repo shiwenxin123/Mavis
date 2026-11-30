@@ -22,10 +22,9 @@ def _invoke(monkeypatch, capsys, *argv):
 
 
 @pytest.fixture
-def isolated_workflows(monkeypatch, tmp_path):
-    """重定向 WORKFLOW_DIR，并验证真实用户目录不被写入。"""
-    target = tmp_path / "workflows"
-    monkeypatch.setattr(workflow_core, "WORKFLOW_DIR", str(target))
+def isolated_workflows(isolated_marvis_home, tmp_path):
+    """把工作流目录重定向到临时 MARVIS_HOME，并验证真实用户目录不被写入。"""
+    target = Path(isolated_marvis_home) / "workflows"
     real = Path.home() / ".marvis" / "workflows"
     before = {entry.name for entry in real.iterdir()} if real.is_dir() else set()
     yield target

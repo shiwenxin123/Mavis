@@ -637,7 +637,7 @@ def test_read_rejects_https_downgrade(monkeypatch, tmp_path):
 
 def test_monitor_rejects_redirect_to_private_host(monkeypatch, tmp_path):
     snapshots = tmp_path / "snapshots"
-    monkeypatch.setattr(web_monitor, "SNAPSHOT_DIR", str(snapshots))
+    monkeypatch.setattr(web_monitor, "_snapshot_dir", lambda: str(snapshots))
     _install(monkeypatch, _redirect("http://127.0.0.1/"))
     result = web.monitor(
         {"action": "web_monitor", "url": "http://8.8.8.8/start"},

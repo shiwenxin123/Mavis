@@ -99,7 +99,7 @@ def test_ports_host_payload_is_inert_under_real_powershell(tmp_path):
 @pytest.mark.parametrize("hostile_field", ["name", "command"])
 def test_create_task_hostile_input_never_enters_script(monkeypatch, tmp_path, hostile_field):
     tasks_dir = tmp_path / "tasks"
-    monkeypatch.setattr(task_scheduler, "TASK_DIR", str(tasks_dir))
+    monkeypatch.setattr(task_scheduler, "_task_dir", lambda: str(tasks_dir))
     captured: dict = {}
 
     def fake_run(script, env_params, timeout=30):
@@ -269,7 +269,7 @@ def test_web_read_still_requires_network_gate(monkeypatch, tmp_path):
 
 
 def _workflow_policy(monkeypatch, tmp_path, *, allow_exec: bool) -> Policy:
-    monkeypatch.setattr(workflow_core, "WORKFLOW_DIR", str(tmp_path / "workflows"))
+    monkeypatch.setattr(workflow_core, "_workflow_dir", lambda: str(tmp_path / "workflows"))
     return _policy(tmp_path, allow_exec=allow_exec)
 
 

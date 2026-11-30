@@ -97,7 +97,8 @@ def test_batch_rename_dry_run_does_not_touch_files(tmp_path):
     planned = batch_rename(str(tmp_path), pattern="lowercase", dry_run=True)
     assert planned and planned[0]["new_name"] == "report.txt"
     assert original.exists()
-    assert not (tmp_path / "report.txt").exists()
+    # Windows 文件系统大小写不敏感，用目录项而不是 exists() 判断是否真的新建了文件。
+    assert "report.txt" not in os.listdir(tmp_path)
 
 
 def test_contract_polish_and_convert(tmp_path):

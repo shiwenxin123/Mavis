@@ -14,7 +14,7 @@ from marvis.tools import get_registry
 
 
 def _policy(monkeypatch, tmp_path) -> Policy:
-    monkeypatch.setattr(workflow_core, "WORKFLOW_DIR", str(tmp_path / "workflows"))
+    monkeypatch.setattr(workflow_core, "_workflow_dir", lambda: str(tmp_path / "workflows"))
     return Policy(
         cwd=tmp_path,
         allowed_roots=(tmp_path,),

@@ -23,8 +23,8 @@ def _policy(monkeypatch, tmp_path, *, exec_allowed=False):
     else:
         monkeypatch.delenv("MARVIS_ALLOW_EXEC", raising=False)
     monkeypatch.setenv("MARVIS_ALLOW_WRITE", "1")
-    # WORKFLOW_DIR 重定向到 tmp，避免任何测试写入 ~/.marvis。
-    monkeypatch.setattr(workflow_core, "WORKFLOW_DIR", str(tmp_path / "workflows"))
+    # 工作流目录重定向到 tmp，避免任何测试写入 ~/.marvis。
+    monkeypatch.setattr(workflow_core, "_workflow_dir", lambda: str(tmp_path / "workflows"))
     policy = Policy.from_env(
         cwd=str(tmp_path),
         allowed_roots=(tmp_path,),

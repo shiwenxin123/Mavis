@@ -231,11 +231,16 @@ def test_mcp_tools_return_real_payloads(tmp_path, monkeypatch):
     assert isinstance(info["data"], dict)
     assert info["data"]
 
-    # repair 受 MARVIS_ALLOW_EXEC 门控；dry-run 只返回计划。
+    # repair 仅支持 Windows，并受 MARVIS_ALLOW_EXEC 门控；dry-run 只返回计划。
+    # 非 Windows 走平台门控，必须在执行任何命令之前拒绝。
     monkeypatch.setenv("MARVIS_ALLOW_EXEC", "1")
     repair = json.loads(execute_tool("marvis_system", {"action": "repair", "dry_run": True}))
-    assert repair["ok"] is True
-    assert repair["data"]["steps"]
+    if sys.platform == "win32":
+        assert repair["ok"] is True
+        assert repair["data"]["steps"]
+    else:
+        assert repair["ok"] is False
+        assert repair["error"]["code"] == "UNSUPPORTED_PLATFORM"
 
     status = run_doctor()
     assert status["version"] == "3.0.0"

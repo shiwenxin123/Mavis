@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,7 +23,9 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Entry points
         run: |
-          python -c "import marvis; assert marvis.__version__ == '2.1.3', marvis.__version__"
+          python -c "import marvis; assert marvis.__version__ == '3.0.0', marvis.__version__"
+          python -c "from marvis.mcp.tools import ALL_TOOLS; assert len(ALL_TOOLS) == 14, len(ALL_TOOLS)"
+          ruff check marvis tests
           marvis --help
           marvis --version
           marvis doctor
